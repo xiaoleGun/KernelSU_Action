@@ -8,6 +8,10 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=scripts/lib.sh
 . "${REPO_ROOT}/scripts/lib.sh"
 
+# Ensure runner-provided GITHUB_ENV / GITHUB_STEP_SUMMARY do not hijack LOCAL_ENV_FILE
+# or get polluted during unit tests.
+unset GITHUB_ENV GITHUB_STEP_SUMMARY
+
 TMP_ROOT=$(mktemp -d)
 trap 'rm -rf "$TMP_ROOT"' EXIT
 

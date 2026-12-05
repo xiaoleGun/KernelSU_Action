@@ -40,7 +40,7 @@ jobs:
           for f in config.env config/*.env; do
             [ -f "$f" ] || continue
             echo "::group::$f"
-            if CONFIG_ENV="$f" bash scripts/config.sh >/dev/null; then
+            if GITHUB_ENV="" GITHUB_STEP_SUMMARY="" CONFIG_ENV="$f" bash scripts/config.sh >/dev/null; then
               echo "OK: $f"
             else
               echo "::error file=$f::config validation failed"
