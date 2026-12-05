@@ -274,7 +274,9 @@ validate() {
 	esac
 
 	case "${CFG[KSU_VARIANT]}" in
-		none | kernelsu | kernelsu-next | sukisu-nova | sukisu-ultra | resukisu | rsuntk | backslashxx | custom) ;;
+		none | kernelsu | kernelsu-next | sukisu-nova | sukisu-ultra | resukisu | rsuntk | custom) ;;
+		backslashxx)
+			_err "KSU_VARIANT=backslashxx was removed because upstream backslashxx/KernelSU was deleted; use rsuntk, resukisu, kernelsu-next, or custom with KSU_CUSTOM_REPO" ;;
 		*) _err "unknown KSU_VARIANT '${CFG[KSU_VARIANT]}'" ;;
 	esac
 

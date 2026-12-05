@@ -61,8 +61,7 @@
 | `sukisu-nova` | [SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) | 原 SukiSU-Ultra。`main` 为 v4 模块化树（支持 KPM）；`builtin` / `builtin-new` 为源码内置树且自带 SUSFS（旧名 `sukisu-ultra` 仍自动兼容） |
 | `resukisu` | [ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) | SukiSU-Nova 的再分支，主打旧内核/Non-GKI 兼容与多管理器支持 |
 | `rsuntk` | [rsuntk/KernelSU](https://github.com/rsuntk/KernelSU) | 即 RKSU |
-| `backslashxx` | [backslashxx/KernelSU](https://github.com/backslashxx/KernelSU) | 以手动 hook 为主 |
-| `custom` | 自定义仓库 | 通过 `KSU_CUSTOM_REPO`、`KSU_CUSTOM_SETUP_REF`、`KSU_CUSTOM_DIR` 接入任意 fork |
+| `custom` | 自定义仓库 | 通过 `KSU_CUSTOM_REPO`、`KSU_CUSTOM_SETUP_REF`、`KSU_CUSTOM_DIR` 接入任意 fork 或社区镜像 |
 
 `KSU_REF` 填分支名、tag 或 commit SHA。**留空**则按你的内核版本自动挑一个合适的引用。脚本会在调用上游 `setup.sh` 之前校验引用存在性，并记录脚本 SHA-256。
 

@@ -24,7 +24,6 @@ on:
           - sukisu-nova
           - resukisu
           - rsuntk
-          - backslashxx
           - custom
       ksu_ref:
         description: "KernelSU branch/tag/commit (blank = best default for your kernel)"

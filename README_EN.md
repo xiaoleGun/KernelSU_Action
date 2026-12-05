@@ -61,8 +61,7 @@ Selected with `KSU_VARIANT`:
 | `sukisu-nova` | [SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova) | Formerly SukiSU-Ultra. `main` is the modular v4 tree (supports KPM); `builtin` and `builtin-new` are source-integrated trees that ship SUSFS (`sukisu-ultra` still works as an alias) |
 | `resukisu` | [ReSukiSU](https://github.com/ReSukiSU/ReSukiSU) | A re-fork of SukiSU-Nova aimed at legacy/non-GKI kernels, with multi-manager support |
 | `rsuntk` | [rsuntk/KernelSU](https://github.com/rsuntk/KernelSU) | Also known as RKSU |
-| `backslashxx` | [backslashxx/KernelSU](https://github.com/backslashxx/KernelSU) | Manual-hook oriented |
-| `custom` | Any fork | Uses `KSU_CUSTOM_REPO`, `KSU_CUSTOM_SETUP_REF`, `KSU_CUSTOM_DIR` |
+| `custom` | Any fork | Uses `KSU_CUSTOM_REPO`, `KSU_CUSTOM_SETUP_REF`, `KSU_CUSTOM_DIR` (including community mirrors) |
 
 `KSU_REF` takes a branch, tag or commit SHA. **Leave it blank** to let the action pick a sensible ref for your kernel version. Refs are validated before invoking `setup.sh`, and the downloaded script's SHA-256 is logged.
 

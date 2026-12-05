@@ -57,9 +57,9 @@ ksu_registry() {
 		# Re-fork of SukiSU-Nova/SukiSU-Ultra aimed at legacy/non-GKI kernels.
 		echo "https://github.com/ReSukiSU/ReSukiSU|main|KernelSU|main|main|-|ReSukiSU" ;;
 	rsuntk)
-		echo "https://github.com/rsuntk/KernelSU|main|KernelSU|main|main|susfs-rksu-master|RKSU (rsuntk)" ;;
+		echo "https://github.com/rsuntk/KernelSU|master|KernelSU|master|master|-|RKSU (rsuntk)" ;;
 	backslashxx)
-		echo "https://github.com/backslashxx/KernelSU|master|KernelSU|master|master|-|backslashxx KernelSU" ;;
+		die "KSU_VARIANT=backslashxx was removed because upstream backslashxx/KernelSU was deleted; use rsuntk, resukisu, kernelsu-next, or custom with KSU_CUSTOM_REPO" ;;
 	custom)
 		local crepo=${KSU_CUSTOM_REPO:?KSU_CUSTOM_REPO required for KSU_VARIANT=custom}
 		local cref=${KSU_CUSTOM_SETUP_REF:-main}
@@ -79,7 +79,6 @@ ksu_manager_url() {
 		sukisu-nova | sukisu-ultra) echo "https://github.com/SukiSU-Nova/SukiSU-Nova/releases" ;;
 		resukisu)      echo "https://github.com/ReSukiSU/ReSukiSU/releases" ;;
 		rsuntk)        echo "https://github.com/rsuntk/KernelSU/releases" ;;
-		backslashxx)   echo "https://github.com/backslashxx/KernelSU/releases" ;;
 		custom)        echo "${KSU_CUSTOM_REPO:+${KSU_CUSTOM_REPO%.git}/releases}" ;;
 		*)             echo "" ;;
 	esac
@@ -312,7 +311,7 @@ ksu_hook_configs() {
 					kconf_disable "$defconfig" CONFIG_KSU_KPROBES_HOOK
 				fi
 				;;
-			rsuntk | backslashxx | custom)
+			rsuntk | custom)
 				# Inspect Kconfig dynamically: these forks use either
 				# KSU_MANUAL_HOOK, KSU_SYSCALL_HOOK, or invert KSU_KPROBES_HOOK.
 				if _ksu_kconfig_declares "KSU_MANUAL_HOOK"; then

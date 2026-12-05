@@ -308,6 +308,15 @@ USE_LLVM=true
 EOF
 	assert_fail "USE_GCC_COMPILER + USE_LLVM fails" env CONFIG_ENV="$gcc_cfg" bash "${REPO_ROOT}/scripts/config.sh"
 
+	cat >"$bad_cfg" <<'EOF'
+KERNEL_SOURCE=https://github.com/example/kernel
+KERNEL_SOURCE_BRANCH=main
+KERNEL_CONFIG=defconfig
+KERNEL_IMAGE_NAME=Image
+KSU_VARIANT=backslashxx
+EOF
+	assert_fail "retired backslashxx variant fails cleanly" env CONFIG_ENV="$bad_cfg" bash "${REPO_ROOT}/scripts/config.sh"
+
 	# Ensure no .env file has excessive '====' dividers for mobile readability
 	local env_f
 	for env_f in "${REPO_ROOT}/config.env" "${REPO_ROOT}/config/"*.env; do
@@ -505,6 +514,7 @@ test_misc_modules() {
 	assert_eq "$(ksu_field sukisu-nova 1)" "https://github.com/SukiSU-Nova/SukiSU-Nova" "sukisu-nova registry repo"
 	assert_eq "$(ksu_field sukisu-nova 6)" "builtin builtin-new" "sukisu-nova bundled susfs refs"
 	assert_eq "$(ksu_manager_url sukisu-nova)" "https://github.com/SukiSU-Nova/SukiSU-Nova/releases" "sukisu-nova manager url"
+	assert_eq "$(ksu_field rsuntk 2)" "master" "rsuntk setup ref is master"
 	ksu_resolve_hook_mode "auto" "4.19" >/dev/null
 	assert_eq "$KSU_HOOK_MODE_RESOLVED" "manual" "auto hook 4.19 -> manual"
 	ksu_resolve_hook_mode "auto" "6.6" >/dev/null
