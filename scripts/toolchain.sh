@@ -22,17 +22,6 @@ AOSP_CLANG_BASE="https://android.googlesource.com/platform/prebuilts/clang/host/
 # generated tarball for those downloads happily with HTTP 200 -- it is just a
 # valid, ~165-byte, empty archive. So a typo'd version does not 404; it
 # produces an empty clang/ directory and a baffling "clang: not found" later.
-#
-#   branch                    version     approx clang
-#   main-kernel               r596125     newest
-#   main-kernel-2026          r584948c
-#   main-kernel-2025          r547379     <- default
-#   main-kernel-2025          r536225
-#   main-kernel-build-2024    r510928
-#   master-kernel-build-2022  r450784e    last of the master-* era
-#
-# Note the branch naming changed twice: master-kernel-build-YYYY became
-# main-kernel-build-YYYY in 2023, then main-kernel-YYYY from 2025 on.
 clang_known_good() {
 	case "$1/$2" in
 		main-kernel/r596125 | \
@@ -48,59 +37,123 @@ clang_known_good() {
 	esac
 }
 
-setup_clang() {
-	rm -rf "$CLANG_DIR"; mkdir -p "$CLANG_DIR"
+# find_bin_dir ROOT EXE -- locate the directory containing executable EXE.
+# Many third-party toolchain archives unpack with an extra top-level folder
+# (e.g. clang-r547379/bin/clang), so probe up to 4 levels deep.
+find_bin_dir() {
+	local root=$1 exe=$2
+	[ -d "$root" ] || return 1
+	if [ -x "${root}/bin/${exe}" ]; then
+		printf '%s' "${root}/bin"
+		return 0
+	fi
+	local hit
+	hit=$(find "$root" -maxdepth 4 \( -type f -o -type l \) -name "$exe" 2>/dev/null \
+		| while IFS= read -r p; do
+			if [ -x "$p" ]; then
+				printf '%s\n' "$p"
+				break
+			fi
+		done)
+	if [ -n "$hit" ]; then
+		dirname "$hit"
+		return 0
+	fi
+	return 1
+}
 
-	if is_true "${USE_CUSTOM_CLANG:-false}"; then
-		group "Downloading custom Clang"
-		local src=${CUSTOM_CLANG_SOURCE:?CUSTOM_CLANG_SOURCE required}
-		case "$src" in
-			*.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2)
-				fetch "$src" "${WORKSPACE}/clang-archive"
-				# Name the temp file by extension so extract_archive can route it.
-				local ext="${src##*/}"; ext="${ext#*.}"
-				mv "${WORKSPACE}/clang-archive" "${WORKSPACE}/clang.${ext}"
-				extract_archive "${WORKSPACE}/clang.${ext}" "$CLANG_DIR" ;;
-			*.zip)
-				fetch "$src" "${WORKSPACE}/clang.zip"
-				extract_archive "${WORKSPACE}/clang.zip" "$CLANG_DIR" ;;
-			*git*)
-				retry 3 git clone -q --depth=1 ${CUSTOM_CLANG_BRANCH:+-b "$CUSTOM_CLANG_BRANCH"} \
-					"$src" "$CLANG_DIR" || die "failed to clone ${src}" ;;
-			*)
-				fetch "$src" "${WORKSPACE}/clang.zip"
-				extract_archive "${WORKSPACE}/clang.zip" "$CLANG_DIR" ;;
-		esac
-	else
-		group "Downloading AOSP Clang"
-		local branch=${CLANG_BRANCH:-main-kernel-2025}
-		local version=${CLANG_VERSION:-r547379}
+# is_git_url URL -- true when URL looks like a git repository rather than an archive.
+is_git_url() {
+	local clean=${1%%\?*}
+	case "$clean" in
+		*.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2 | *.tar | *.zip)
+			return 1 ;;
+		*.git | git://* | ssh://*)
+			return 0 ;;
+		*github.com/* | *gitlab.com/* | *codeberg.org/* | *bitbucket.org/* | *googlesource.com/* | *git.kernel.org/*)
+			return 0 ;;
+		*)
+			return 1 ;;
+	esac
+}
 
-		if ! clang_known_good "$branch" "$version"; then
-			warn "clang ${version} on branch ${branch} is not in the verified-good table."
-			warn "AOSP lists many version directories per branch but only populates a few;"
-			warn "an unpopulated one downloads as a valid but EMPTY archive."
-			warn "Verified pairs: main-kernel/r596125, main-kernel-2026/r584948c,"
-			warn "main-kernel-2025/r547379, main-kernel-build-2024/r510928,"
-			warn "master-kernel-build-2022/r450784e"
-		fi
+# fetch_toolchain_generic URL BRANCH DEST -- download/extract or clone a toolchain.
+fetch_toolchain_generic() {
+	local src=$1 branch=$2 dest=$3
+	local clean_src=${src%%\?*}
+	rm -rf "$dest"; mkdir -p "$dest"
 
-		fetch "${AOSP_CLANG_BASE}/+archive/refs/heads/${branch}/clang-${version}.tar.gz" \
-			"${WORKSPACE}/clang.tar.gz"
-		extract_archive "${WORKSPACE}/clang.tar.gz" "$CLANG_DIR"
+	if is_git_url "$src"; then
+		git_clone_ref "$src" "$branch" "$dest"
+		return 0
 	fi
 
-	# The check that turns the empty-archive trap into an actionable error.
-	[ -x "${CLANG_DIR}/bin/clang" ] \
-		|| die "no usable clang at ${CLANG_DIR}/bin/clang.
-       The archive extracted to: $(ls -A "$CLANG_DIR" 2>/dev/null | head -5 | tr '\n' ' ')
+	case "$clean_src" in
+		*.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2 | *.tar)
+			local ext="${clean_src##*/}"; ext="${ext#*.}"
+			local tmp="${WORKSPACE}/tc-download.${ext}"
+			fetch "$src" "$tmp"
+			extract_archive "$tmp" "$dest"
+			rm -f "$tmp" ;;
+		*.zip | *)
+			local tmp="${WORKSPACE}/tc-download.zip"
+			fetch "$src" "$tmp"
+			extract_archive "$tmp" "$dest"
+			rm -f "$tmp" ;;
+	esac
+}
+
+setup_clang() {
+	if is_true "${USE_GCC_COMPILER:-false}"; then
+		info "USE_GCC_COMPILER=true; skipping Clang setup"
+		return 0
+	fi
+
+	local clang_bin=""
+	if clang_bin=$(find_bin_dir "$CLANG_DIR" clang); then
+		group "Reusing cached Clang"
+		info "found existing clang at ${clang_bin}"
+	else
+		rm -rf "$CLANG_DIR"; mkdir -p "$CLANG_DIR"
+
+		if is_true "${USE_CUSTOM_CLANG:-false}"; then
+			group "Downloading custom Clang"
+			local src=${CUSTOM_CLANG_SOURCE:?CUSTOM_CLANG_SOURCE required}
+			fetch_toolchain_generic "$src" "${CUSTOM_CLANG_BRANCH:-}" "$CLANG_DIR"
+		else
+			group "Downloading AOSP Clang"
+			local branch=${CLANG_BRANCH:-main-kernel-2025}
+			local version=${CLANG_VERSION:-r547379}
+
+			if ! clang_known_good "$branch" "$version"; then
+				warn "clang ${version} on branch ${branch} is not in the verified-good table."
+				warn "AOSP lists many version directories per branch but only populates a few;"
+				warn "an unpopulated one downloads as a valid but EMPTY archive."
+				warn "Verified pairs: main-kernel/r596125, main-kernel-2026/r584948c,"
+				warn "main-kernel-2025/r547379, main-kernel-build-2024/r510928,"
+				warn "master-kernel-build-2022/r450784e"
+			fi
+
+			fetch "${AOSP_CLANG_BASE}/+archive/refs/heads/${branch}/clang-${version}.tar.gz" \
+				"${WORKSPACE}/clang.tar.gz"
+			extract_archive "${WORKSPACE}/clang.tar.gz" "$CLANG_DIR"
+			rm -f "${WORKSPACE}/clang.tar.gz"
+		fi
+
+		if ! clang_bin=$(find_bin_dir "$CLANG_DIR" clang); then
+			local extracted
+			extracted=$(find "$CLANG_DIR" -maxdepth 2 -mindepth 1 2>/dev/null | head -5 | tr '\n' ' ')
+			die "no usable clang found under ${CLANG_DIR}.
+       The archive extracted to: ${extracted:-<empty>}
        If this was an AOSP download, that branch/version pair is a placeholder
        with no toolchain in it. Pick a verified pair (see scripts/toolchain.sh)."
+		fi
+	fi
 
 	local ver
-	ver=$("${CLANG_DIR}/bin/clang" --version | head -n1)
+	ver=$("${clang_bin}/clang" --version | head -n1)
 	ok "clang ready: ${ver}"
-	export_env CLANG_PATH "${CLANG_DIR}/bin"
+	export_env CLANG_PATH "$clang_bin"
 	summary "| Compiler | \`${ver}\` |"
 	endgroup
 }
@@ -111,66 +164,117 @@ setup_gcc() {
 	local gcc_tag=${AOSP_GCC_TAG:-android-12.1.0_r27}
 
 	if is_true "${USE_CUSTOM_GCC_64:-false}"; then
-		group "Downloading custom GCC (arm64)"
-		fetch_toolchain_generic "${CUSTOM_GCC_64_SOURCE}" "${CUSTOM_GCC_64_BRANCH:-}" "$GCC64_DIR"
-		export_env GCC_64 "CROSS_COMPILE=${GCC64_DIR}/bin/${CUSTOM_GCC_64_BIN:-aarch64-linux-android-}"
+		group "Setting up custom GCC (arm64)"
+		local prefix=${CUSTOM_GCC_64_BIN:-aarch64-linux-android-}
+		local gcc_bin=""
+		if ! gcc_bin=$(find_bin_dir "$GCC64_DIR" "${prefix}gcc"); then
+			fetch_toolchain_generic "${CUSTOM_GCC_64_SOURCE}" "${CUSTOM_GCC_64_BRANCH:-}" "$GCC64_DIR"
+			gcc_bin=$(find_bin_dir "$GCC64_DIR" "${prefix}gcc") \
+				|| gcc_bin=$(find_bin_dir "$GCC64_DIR" "${prefix}ld") \
+				|| die "could not find ${prefix}gcc or ${prefix}ld under ${GCC64_DIR}"
+		else
+			info "reusing cached custom GCC (arm64) at ${gcc_bin}"
+		fi
+		export_env GCC_64 "CROSS_COMPILE=${gcc_bin}/${prefix}"
+		export_env GCC_64_PREFIX "${gcc_bin}/${prefix}"
+		if is_true "${USE_GCC_COMPILER:-false}" && [ -x "${gcc_bin}/${prefix}gcc" ]; then
+			local gver
+			gver=$("${gcc_bin}/${prefix}gcc" --version | head -n1)
+			ok "gcc compiler ready: ${gver}"
+			summary "| Compiler | \`${gver}\` |"
+		fi
 		endgroup
 	elif is_true "${ENABLE_GCC_ARM64:-false}"; then
-		group "Downloading AOSP GCC (arm64)"
-		mkdir -p "$GCC64_DIR"
-		fetch "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/${gcc_tag}.tar.gz" \
-			"${WORKSPACE}/gcc-aarch64.tar.gz"
-		extract_archive "${WORKSPACE}/gcc-aarch64.tar.gz" "$GCC64_DIR"
-		export_env GCC_64 "CROSS_COMPILE=${GCC64_DIR}/bin/aarch64-linux-android-"
+		group "Setting up AOSP GCC (arm64)"
+		local gcc_bin=""
+		if ! gcc_bin=$(find_bin_dir "$GCC64_DIR" "aarch64-linux-android-ld"); then
+			mkdir -p "$GCC64_DIR"
+			fetch "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/${gcc_tag}.tar.gz" \
+				"${WORKSPACE}/gcc-aarch64.tar.gz"
+			extract_archive "${WORKSPACE}/gcc-aarch64.tar.gz" "$GCC64_DIR"
+			rm -f "${WORKSPACE}/gcc-aarch64.tar.gz"
+			gcc_bin=$(find_bin_dir "$GCC64_DIR" "aarch64-linux-android-ld") \
+				|| die "AOSP arm64 GCC extraction failed under ${GCC64_DIR}"
+		else
+			info "reusing cached AOSP GCC (arm64) at ${gcc_bin}"
+		fi
+		export_env GCC_64 "CROSS_COMPILE=${gcc_bin}/aarch64-linux-android-"
+		export_env GCC_64_PREFIX "${gcc_bin}/aarch64-linux-android-"
+		if is_true "${USE_GCC_COMPILER:-false}" && [ -x "${gcc_bin}/aarch64-linux-android-gcc" ]; then
+			local gver
+			gver=$("${gcc_bin}/aarch64-linux-android-gcc" --version | head -n1)
+			ok "gcc compiler ready: ${gver}"
+			summary "| Compiler | \`${gver}\` |"
+		fi
 		endgroup
 	fi
 
 	if is_true "${USE_CUSTOM_GCC_32:-false}"; then
-		group "Downloading custom GCC (arm32)"
-		fetch_toolchain_generic "${CUSTOM_GCC_32_SOURCE}" "${CUSTOM_GCC_32_BRANCH:-}" "$GCC32_DIR"
-		export_env GCC_32 "CROSS_COMPILE_ARM32=${GCC32_DIR}/bin/${CUSTOM_GCC_32_BIN:-arm-linux-androideabi-}"
+		group "Setting up custom GCC (arm32)"
+		local prefix=${CUSTOM_GCC_32_BIN:-arm-linux-androideabi-}
+		local gcc_bin=""
+		if ! gcc_bin=$(find_bin_dir "$GCC32_DIR" "${prefix}gcc"); then
+			fetch_toolchain_generic "${CUSTOM_GCC_32_SOURCE}" "${CUSTOM_GCC_32_BRANCH:-}" "$GCC32_DIR"
+			gcc_bin=$(find_bin_dir "$GCC32_DIR" "${prefix}gcc") \
+				|| gcc_bin=$(find_bin_dir "$GCC32_DIR" "${prefix}ld") \
+				|| die "could not find ${prefix}gcc or ${prefix}ld under ${GCC32_DIR}"
+		else
+			info "reusing cached custom GCC (arm32) at ${gcc_bin}"
+		fi
+		export_env GCC_32 "CROSS_COMPILE_ARM32=${gcc_bin}/${prefix}"
 		endgroup
 	elif is_true "${ENABLE_GCC_ARM32:-false}"; then
-		group "Downloading AOSP GCC (arm32)"
-		mkdir -p "$GCC32_DIR"
-		fetch "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9/+archive/refs/tags/${gcc_tag}.tar.gz" \
-			"${WORKSPACE}/gcc-arm.tar.gz"
-		extract_archive "${WORKSPACE}/gcc-arm.tar.gz" "$GCC32_DIR"
-		export_env GCC_32 "CROSS_COMPILE_ARM32=${GCC32_DIR}/bin/arm-linux-androideabi-"
+		group "Setting up AOSP GCC (arm32)"
+		local gcc_bin=""
+		if ! gcc_bin=$(find_bin_dir "$GCC32_DIR" "arm-linux-androideabi-ld"); then
+			mkdir -p "$GCC32_DIR"
+			fetch "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9/+archive/refs/tags/${gcc_tag}.tar.gz" \
+				"${WORKSPACE}/gcc-arm.tar.gz"
+			extract_archive "${WORKSPACE}/gcc-arm.tar.gz" "$GCC32_DIR"
+			rm -f "${WORKSPACE}/gcc-arm.tar.gz"
+			gcc_bin=$(find_bin_dir "$GCC32_DIR" "arm-linux-androideabi-ld") \
+				|| die "AOSP arm32 GCC extraction failed under ${GCC32_DIR}"
+		else
+			info "reusing cached AOSP GCC (arm32) at ${gcc_bin}"
+		fi
+		export_env GCC_32 "CROSS_COMPILE_ARM32=${gcc_bin}/arm-linux-androideabi-"
 		endgroup
 	fi
 }
 
-fetch_toolchain_generic() {
-	local src=$1 branch=$2 dest=$3
-	rm -rf "$dest"; mkdir -p "$dest"
-	case "$src" in
-		*.tar.gz | *.tgz | *.tar.xz | *.tar.zst)
-			local ext="${src##*/}"; ext="${ext#*.}"
-			fetch "$src" "${WORKSPACE}/tc.${ext}"
-			extract_archive "${WORKSPACE}/tc.${ext}" "$dest" ;;
-		*.zip)
-			fetch "$src" "${WORKSPACE}/tc.zip"
-			extract_archive "${WORKSPACE}/tc.zip" "$dest" ;;
-		*git*)
-			retry 3 git clone -q --depth=1 ${branch:+-b "$branch"} "$src" "$dest" \
-				|| die "failed to clone ${src}" ;;
-		*)
-			fetch "$src" "${WORKSPACE}/tc.zip"
-			extract_archive "${WORKSPACE}/tc.zip" "$dest" ;;
-	esac
-}
-
-# mkbootimg is only needed when repacking a boot image.
+# boot image tools are only needed when repacking a boot image on a non-dry run.
 setup_mkbootimg() {
 	is_true "${BUILD_BOOT_IMG:-false}" || return 0
-	group "Downloading mkbootimg tools"
+	is_true "${DRY_RUN:-false}" && return 0
+
 	local dir="${WORKSPACE}/tools"
-	rm -rf "$dir"
-	retry 3 git clone -q --depth=1 -b main-kernel \
-		https://android.googlesource.com/platform/system/tools/mkbootimg "$dir" \
-		|| die "failed to clone mkbootimg"
-	ok "mkbootimg ready"
+	mkdir -p "$dir"
+
+	if [ "${BOOT_IMG_BACKEND:-auto}" = "magiskboot" ]; then
+		group "Setting up magiskboot"
+		if command -v magiskboot >/dev/null 2>&1; then
+			ok "using system magiskboot: $(command -v magiskboot)"
+		elif [ -x "${dir}/magiskboot" ]; then
+			ok "reusing ${dir}/magiskboot"
+		elif [ -n "${MAGISKBOOT_URL:-}" ]; then
+			fetch "$MAGISKBOOT_URL" "${dir}/magiskboot"
+			chmod +x "${dir}/magiskboot"
+			ok "magiskboot downloaded"
+		else
+			die "BOOT_IMG_BACKEND=magiskboot requires magiskboot in PATH or MAGISKBOOT_URL"
+		fi
+		endgroup
+		return 0
+	fi
+
+	group "Setting up mkbootimg tools"
+	if [ -f "${dir}/mkbootimg.py" ] && [ -f "${dir}/unpack_bootimg.py" ]; then
+		ok "reusing existing mkbootimg tools"
+	else
+		rm -rf "$dir"
+		git_clone_ref "https://android.googlesource.com/platform/system/tools/mkbootimg" "main-kernel" "$dir"
+		ok "mkbootimg ready"
+	fi
 	endgroup
 }
 

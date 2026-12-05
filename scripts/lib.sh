@@ -46,6 +46,34 @@ endgroup() {
 	if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::endgroup::\n'; fi
 }
 
+# --------------------------------------------------------- portability/sys ---
+
+# sed_i <sed args...> -- portable in-place sed across GNU and BSD/macOS sed.
+sed_i() {
+	if sed --version >/dev/null 2>&1; then
+		sed -i "$@"
+	else
+		sed -i '' "$@"
+	fi
+}
+
+# sha256_file FILE -- print lowercase hex SHA-256 digest of FILE.
+sha256_file() {
+	local file=$1
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$file" | awk '{print $1}'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$file" | awk '{print $1}'
+	else
+		python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$file"
+	fi
+}
+
+# cpu_count -- available logical CPU cores across Linux and macOS.
+cpu_count() {
+	nproc --all 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
+}
+
 # ------------------------------------------------- GitHub Actions plumbing ---
 
 # export_env KEY VALUE -- set for this shell *and* persist to later steps.
@@ -59,6 +87,9 @@ export_env() {
 			printf '%s\n' "$val"
 			printf '__GHEOF_%s__\n' "$key"
 		} >>"$GITHUB_ENV"
+	elif [ -n "${LOCAL_ENV_FILE:-}" ]; then
+		mkdir -p "$(dirname "$LOCAL_ENV_FILE")"
+		printf 'export %s=%q\n' "$key" "$val" >>"$LOCAL_ENV_FILE"
 	fi
 }
 
@@ -134,7 +165,12 @@ extract_archive() {
 
 # ---------------------------------------------------------------- git refs ---
 
-# ref_exists REPO_URL REF -- does this branch or tag actually exist?
+# is_commit_sha REF -- true when REF looks like a 7-40 char hex commit SHA.
+is_commit_sha() {
+	printf '%s' "${1-}" | grep -qE '^[0-9a-fA-F]{7,40}$'
+}
+
+# ref_exists REPO_URL REF -- does this branch, tag or commit SHA look valid?
 #
 # This guard is the single most important correctness check in the whole repo.
 # Every KernelSU variant's setup.sh ends its checkout with
@@ -148,11 +184,37 @@ ref_exists() {
 	if git ls-remote --exit-code --heads --tags "$repo" "$ref" >/dev/null 2>&1; then
 		return 0
 	fi
-	# Fall back to a raw commit-SHA lookup, which ls-remote cannot resolve.
-	if printf '%s' "$ref" | grep -qE '^[0-9a-f]{7,40}$'; then
+	# Fall back to a raw commit-SHA check, which ls-remote cannot resolve.
+	if is_commit_sha "$ref"; then
 		return 0
 	fi
 	return 1
+}
+
+# git_clone_ref REPO REF DEST [RECURSIVE] -- shallow-clone a branch, tag or SHA.
+# `git clone -b <sha>` fails in Git; SHAs require init + fetch --depth=1 + checkout.
+git_clone_ref() {
+	local repo=$1 ref=${2-} dest=$3 recursive=${4:-false}
+	rm -rf "$dest"
+	if [ -n "$ref" ] && is_commit_sha "$ref" && \
+	   ! git ls-remote --exit-code --heads --tags "$repo" "$ref" >/dev/null 2>&1; then
+		mkdir -p "$dest"
+		git -C "$dest" init -q
+		git -C "$dest" remote add origin "$repo"
+		retry 3 git -C "$dest" fetch -q --depth=1 origin "$ref" \
+			|| die "failed to fetch commit ${ref} from ${repo}"
+		git -C "$dest" checkout -q FETCH_HEAD
+		if is_true "$recursive"; then
+			retry 3 git -C "$dest" submodule update --init --recursive --depth=1 -q \
+				|| die "failed to initialize submodules in ${dest}"
+		fi
+	else
+		local -a flags=(-q --depth=1)
+		is_true "$recursive" && flags+=(--recursive)
+		[ -n "$ref" ] && flags+=(-b "$ref")
+		retry 3 git clone "${flags[@]}" "$repo" "$dest" \
+			|| die "failed to clone ${repo}${ref:+ @ ${ref}}"
+	fi
 }
 
 # ------------------------------------------------------------- Kconfig I/O ---
@@ -167,7 +229,7 @@ kconf_set() {
 	case "$key" in CONFIG_*) ;; *) key="CONFIG_${key}" ;; esac
 	[ -f "$file" ] || die "defconfig not found: ${file}"
 	# Drop any existing definition, in either the "=" or the "is not set" form.
-	sed -i -E "\%^[[:space:]]*(# )?${key}[[:space:]]*(=| is not set)%d" "$file"
+	sed_i -E "\%^[[:space:]]*(# )?${key}[[:space:]]*(=| is not set)%d" "$file"
 	if [ "$val" = "n" ]; then
 		printf '# %s is not set\n' "$key" >>"$file"
 	else
@@ -183,7 +245,26 @@ kconf_disable() { kconf_set "$1" "$2" n; }
 kconf_get() {
 	local file=$1 key=$2
 	case "$key" in CONFIG_*) ;; *) key="CONFIG_${key}" ;; esac
+	[ -f "$file" ] || return 0
 	sed -nE "s%^[[:space:]]*${key}=(.*)$%\1%p" "$file" | tail -n1
+}
+
+# kconf_value FILE KEY -- alias for kconf_get (returns 'n' when explicitly unset).
+kconf_value() {
+	local file=$1 key=$2 val
+	case "$key" in CONFIG_*) ;; *) key="CONFIG_${key}" ;; esac
+	[ -f "$file" ] || return 0
+	val=$(kconf_get "$file" "$key")
+	if [ -n "$val" ]; then
+		printf '%s' "$val"
+	elif grep -qE "^[[:space:]]*# ${key} is not set$" "$file"; then
+		printf 'n'
+	fi
+}
+
+# kconf_is_enabled FILE KEY -- true iff CONFIG_KEY=y in FILE.
+kconf_is_enabled() {
+	[ "$(kconf_get "$1" "$2")" = "y" ]
 }
 
 # kconf_set_many FILE KEY=VAL... -- convenience for long option blocks.
