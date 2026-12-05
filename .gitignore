@@ -1,0 +1,11 @@
+kernel_workspace/
+.claude/
+.DS_Store
+*.orig
+*.rej
+.env.local
+.ccache/
+*.tar.gz
+*.zip
+*.img
+!tests/fixtures/**
