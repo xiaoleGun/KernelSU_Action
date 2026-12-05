@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    paths: ['scripts/**', 'patches/**', '.github/workflows/**', 'config.env', 'config/**']
+    paths: ['scripts/**', 'patches/**', 'tests/**', 'examples/**', 'Dockerfile', '.github/workflows/**', 'config.env', 'config/**']
   pull_request:
-    paths: ['scripts/**', 'patches/**', '.github/workflows/**', 'config.env', 'config/**']
+    paths: ['scripts/**', 'patches/**', 'tests/**', 'examples/**', 'Dockerfile', '.github/workflows/**', 'config.env', 'config/**']
+  schedule:
+    - cron: '0 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -12,7 +14,7 @@ permissions:
 
 jobs:
   lint:
-    name: Lint scripts and workflows
+    name: Lint, test scripts, and check workflows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,12 +23,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends shellcheck
-          shellcheck --severity=warning --external-sources scripts/*.sh patches/*.sh
+          shellcheck --severity=warning --external-sources scripts/*.sh patches/*.sh tests/*.sh
 
       - name: actionlint
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
           ./actionlint -color
+
+      - name: Run unit tests
+        run: bash tests/run_tests.sh
 
       - name: Validate config profiles
         run: |
@@ -63,11 +68,15 @@ jobs:
           done <<'URLS'
           https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh
           https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh
-          https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh
+          https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh
           https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh
           https://raw.githubusercontent.com/rsuntk/KernelSU/main/kernel/setup.sh
           https://raw.githubusercontent.com/backslashxx/KernelSU/master/kernel/setup.sh
+          https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh
+          https://github.com/SukiSU-Nova/SukiSU_patch
+          https://github.com/ReSukiSU/ReSukiSU_Patches
           https://gitlab.com/simonpunk/susfs4ksu
           https://github.com/osm0sis/AnyKernel3
+          https://android.googlesource.com/platform/system/tools/mkbootimg
           URLS
           exit "$status"

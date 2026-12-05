@@ -1,0 +1,41 @@
+# Example: build multiple KernelSU variants / container profiles in parallel via workflow_call.
+# Copy this file to `.github/workflows/matrix-build.yml` and adjust the matrix.
+name: Matrix Kernel Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: config/gki-android15-6.6.env
+            ksu_variant: sukisu-nova
+            lxc: "false"
+            docker: "false"
+          - config: config/gki-android15-6.6-lxc-docker.env
+            ksu_variant: sukisu-nova
+            lxc: "true"
+            docker: "false"
+          - config: config/gki-android15-6.6-lxc-docker.env
+            ksu_variant: sukisu-nova
+            lxc: "false"
+            docker: "true"
+          - config: config/gki-android15-6.6-lxc-docker.env
+            ksu_variant: sukisu-nova
+            lxc: "true"
+            docker: "true"
+          - config: config/nongki-4.19-susfs.env
+            ksu_variant: resukisu
+            lxc: "false"
+            docker: "false"
+    uses: ./.github/workflows/build-kernel.yml
+    with:
+      config: ${{ matrix.config }}
+      ksu_variant: ${{ matrix.ksu_variant }}
+      lxc: ${{ matrix.lxc }}
+      docker: ${{ matrix.docker }}
+      publish_release: false
+    secrets: inherit

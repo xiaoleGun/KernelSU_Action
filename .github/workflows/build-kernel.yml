@@ -4,16 +4,13 @@ on:
   workflow_dispatch:
     # GitHub allows at most 10 workflow_dispatch inputs, so these are the knobs
     # worth changing per-run. Everything else lives in the config file selected
-    # by `config`, so a fork can keep one profile per device.
+    # by `config`, or via workflow_call.
     inputs:
       config:
         description: "Config file to build (path, relative to the repo root)"
         required: false
         default: "config.env"
         type: string
-      # "config" on the options below means "use whatever the config file says".
-      # It is the default so that running the form without touching anything
-      # reproduces exactly what your profile describes.
       ksu_variant:
         description: "KernelSU variant"
         required: false
@@ -24,10 +21,11 @@ on:
           - none
           - kernelsu
           - kernelsu-next
-          - sukisu-ultra
+          - sukisu-nova
           - resukisu
           - rsuntk
           - backslashxx
+          - custom
       ksu_ref:
         description: "KernelSU branch/tag/commit (blank = best default for your kernel)"
         required: false
@@ -45,20 +43,14 @@ on:
         default: "config"
         type: choice
         options: [config, "true", "false"]
-      path_umount:
-        description: "Backport path_umount() (needed on kernels older than 5.9)"
+      lxc:
+        description: "Enable LXC container kernel support"
         required: false
         default: "config"
         type: choice
         options: [config, "true", "false"]
-      hide_stuff:
-        description: "Apply hide_stuff (extra fingerprint removal)"
-        required: false
-        default: "config"
-        type: choice
-        options: [config, "true", "false"]
-      kpm:
-        description: "Enable KPM (SukiSU-Ultra only)"
+      docker:
+        description: "Enable Docker container kernel support"
         required: false
         default: "config"
         type: choice
@@ -68,6 +60,12 @@ on:
         required: false
         default: ""
         type: string
+      dry_run:
+        description: "Dry-run preflight only (patches + effective .config check, skip compile)"
+        required: false
+        default: "config"
+        type: choice
+        options: [config, "true", "false"]
       publish_release:
         description: "Publish the build as a GitHub Release"
         required: false
@@ -76,18 +74,30 @@ on:
 
   workflow_call:
     inputs:
-      config:          { required: false, default: "config.env", type: string }
-      ksu_variant:     { required: false, default: "config",     type: string }
-      ksu_ref:         { required: false, default: "",           type: string }
-      hook_mode:       { required: false, default: "config",     type: string }
-      susfs:           { required: false, default: "config",     type: string }
-      path_umount:     { required: false, default: "config",     type: string }
-      hide_stuff:      { required: false, default: "config",     type: string }
-      kpm:             { required: false, default: "config",     type: string }
-      extra_defconfig: { required: false, default: "",           type: string }
-      publish_release: { required: false, default: false,        type: boolean }
+      config:               { required: false, default: "config.env", type: string }
+      ksu_variant:          { required: false, default: "config",     type: string }
+      ksu_ref:              { required: false, default: "",           type: string }
+      hook_mode:            { required: false, default: "config",     type: string }
+      susfs:                { required: false, default: "config",     type: string }
+      path_umount:          { required: false, default: "config",     type: string }
+      hide_stuff:           { required: false, default: "config",     type: string }
+      kpm:                  { required: false, default: "config",     type: string }
+      lxc:                  { required: false, default: "config",     type: string }
+      docker:               { required: false, default: "config",     type: string }
+      bbg:                  { required: false, default: "config",     type: string }
+      lto_mode:             { required: false, default: "config",     type: string }
+      extra_defconfig:      { required: false, default: "",           type: string }
+      custom_patch_dir:     { required: false, default: "",           type: string }
+      dry_run:              { required: false, default: "config",     type: string }
+      enable_notifications: { required: false, default: "config",     type: string }
+      publish_release:      { required: false, default: false,        type: boolean }
+    secrets:
+      TG_BOT_TOKEN:        { required: false }
+      TG_CHAT_ID:          { required: false }
+      TG_THREAD_ID:        { required: false }
+      DISCORD_WEBHOOK_URL: { required: false }
 
-# Only one build per ref at a time; a newer run supersedes an older one.
+# Only one build per ref + config at a time; a newer run supersedes an older one.
 concurrency:
   group: build-kernel-${{ github.ref }}-${{ inputs.config }}
   cancel-in-progress: true
@@ -103,16 +113,25 @@ jobs:
     outputs:
       device: ${{ steps.meta.outputs.device }}
       build_time: ${{ steps.meta.outputs.build_time }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
       ksu_name: ${{ steps.meta.outputs.ksu_name }}
       ksu_version: ${{ steps.meta.outputs.ksu_version }}
+      ksu_manager_url: ${{ steps.meta.outputs.ksu_manager_url }}
       kernel_release: ${{ steps.meta.outputs.kernel_release }}
       susfs_version: ${{ steps.meta.outputs.susfs_version }}
+      bbg_enabled: ${{ steps.meta.outputs.bbg_enabled }}
+      lxc_enabled: ${{ steps.meta.outputs.lxc_enabled }}
+      docker_enabled: ${{ steps.meta.outputs.docker_enabled }}
+      kpm_enabled: ${{ steps.meta.outputs.kpm_enabled }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
     env:
       WORKSPACE: ${{ github.workspace }}/kernel_workspace
       CONFIG_ENV: ${{ inputs.config }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_NOHASHDIR: "true"
       CCACHE_HARDLINK: "true"
+      CCACHE_SLOPPINESS: "time_macros"
 
       # workflow inputs -> IN_* overrides consumed by scripts/config.sh
       IN_KSU_VARIANT: ${{ inputs.ksu_variant }}
@@ -122,7 +141,14 @@ jobs:
       IN_ENABLE_PATH_UMOUNT: ${{ inputs.path_umount }}
       IN_ENABLE_HIDE_STUFF: ${{ inputs.hide_stuff }}
       IN_ENABLE_KPM: ${{ inputs.kpm }}
+      IN_ENABLE_LXC: ${{ inputs.lxc }}
+      IN_ENABLE_DOCKER: ${{ inputs.docker }}
+      IN_ENABLE_BBG: ${{ inputs.bbg }}
+      IN_LTO_MODE: ${{ inputs.lto_mode }}
       IN_EXTRA_DEFCONFIG: ${{ inputs.extra_defconfig }}
+      IN_CUSTOM_PATCH_DIR: ${{ inputs.custom_patch_dir }}
+      IN_DRY_RUN: ${{ inputs.dry_run }}
+      IN_ENABLE_NOTIFICATIONS: ${{ inputs.enable_notifications }}
 
     steps:
       - uses: actions/checkout@v4
@@ -131,39 +157,47 @@ jobs:
         run: bash scripts/config.sh
 
       - name: Free up disk space
-        if: env.REMOVE_UNUSED_PACKAGES == 'true'
+        if: env.REMOVE_UNUSED_PACKAGES == 'true' && env.DRY_RUN != 'true'
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           tool-cache: true
-          android: false
+          android: true
           dotnet: true
           haskell: true
           large-packages: true
           docker-images: true
           swap-storage: false
 
-      - name: Add swap space
+      - name: Ensure swap space
+        if: env.DRY_RUN != 'true'
         run: |
-          # LTO links are memory-hungry and the runner has 16GB; a swap file is
-          # cheaper and more predictable than an unpinned third-party action.
-          sudo fallocate -l 8G /mnt/swapfile
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
+          total_swap_mb=$(free -m | awk '/^Swap:/ {print $2}')
+          if [ "${total_swap_mb:-0}" -lt 8192 ]; then
+            sudo fallocate -l 8G /mnt/ksu-swapfile
+            sudo chmod 600 /mnt/ksu-swapfile
+            sudo mkswap /mnt/ksu-swapfile
+            sudo swapon /mnt/ksu-swapfile
+          fi
           free -h
 
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          # Kept deliberately lean. The historical list here was copied from the
-          # full AOSP platform build docs and pulled in ~40 packages a kernel
-          # build never touches, several of which no longer exist on current
-          # Ubuntu (python2, lib32ncurses5-dev, ...).
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl device-tree-compiler flex \
-            git libelf-dev libssl-dev lz4 make python3 rsync unzip zip zstd \
+            gawk git libelf-dev libssl-dev lz4 make python3 rsync unzip zip zstd \
             libncurses-dev
           mkdir -p "$WORKSPACE"
+
+      - name: Cache toolchains
+        if: env.ENABLE_TOOLCHAIN_CACHE == 'true' && env.DRY_RUN != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            kernel_workspace/clang
+            kernel_workspace/gcc-64
+            kernel_workspace/gcc-32
+          key: toolchain-${{ env.USE_GCC_COMPILER }}-${{ env.USE_CUSTOM_CLANG }}-${{ env.CLANG_BRANCH }}-${{ env.CLANG_VERSION }}-${{ env.CUSTOM_CLANG_SOURCE }}-${{ env.ENABLE_GCC_ARM64 }}-${{ env.ENABLE_GCC_ARM32 }}-${{ env.USE_CUSTOM_GCC_64 }}-${{ env.USE_CUSTOM_GCC_32 }}
 
       - name: Set up toolchain
         run: bash scripts/toolchain.sh
@@ -178,32 +212,45 @@ jobs:
       - name: Apply kernel patches
         run: bash scripts/patches.sh all
 
-      - name: Set up ccache
-        if: env.ENABLE_CCACHE == 'true'
-        uses: hendrikmuhs/ccache-action@v1.2
+      - name: Cache ccache
+        if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
+        uses: actions/cache@v4
         with:
-          key: kernel-${{ env.DEVICE }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}
-          max-size: 2G
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ env.CLANG_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ env.CLANG_VERSION }}-
+            ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-
 
       - name: Build kernel
         run: bash scripts/build.sh all
 
       - name: Package artifacts
+        if: env.DRY_RUN != 'true'
         run: bash scripts/package.sh all
 
       - name: Export build metadata
         id: meta
         run: |
+          ksu_slug=$(printf '%s' "${KSU_NAME:-none}" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9._-')
           {
             echo "device=${DEVICE}"
             echo "build_time=${BUILD_TIME}"
+            echo "release_tag=${DEVICE}-${ksu_slug}-${BUILD_TIME}"
             echo "ksu_name=${KSU_NAME:-none}"
             echo "ksu_version=${KSU_VERSION_LABEL:-}"
+            echo "ksu_manager_url=${KSU_MANAGER_URL:-}"
             echo "kernel_release=${KERNEL_RELEASE:-}"
             echo "susfs_version=${SUSFS_VERSION:-}"
+            echo "bbg_enabled=${ENABLE_BBG:-false}"
+            echo "lxc_enabled=${ENABLE_LXC:-false}"
+            echo "docker_enabled=${ENABLE_DOCKER:-false}"
+            echo "kpm_enabled=${ENABLE_KPM:-false}"
+            echo "dry_run=${DRY_RUN:-false}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload kernel image
+        if: env.DRY_RUN != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.KERNEL_IMAGE_NAME }}${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
@@ -211,6 +258,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload AnyKernel3
+        if: env.DRY_RUN != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: AnyKernel3${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
@@ -218,25 +266,52 @@ jobs:
           if-no-files-found: error
 
       - name: Upload DTBO image
-        if: env.CHECK_DTBO_IS_OK == 'true'
+        if: env.DRY_RUN != 'true' && env.CHECK_DTBO_IS_OK == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: dtbo-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
           path: kernel_workspace/android-kernel/out/arch/${{ env.ARCH }}/boot/dtbo.img
 
       - name: Upload boot image
-        if: env.MAKE_BOOT_IMAGE_IS_OK == 'true'
+        if: env.DRY_RUN != 'true' && env.MAKE_BOOT_IMAGE_IS_OK == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: boot${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
           path: kernel_workspace/boot.img
+
+      - name: Upload build metadata
+        if: env.DRY_RUN != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meta-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
+          path: kernel_workspace/meta/*
+          if-no-files-found: warn
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ env.DEVICE || 'unknown' }}-${{ github.run_id }}
+          path: |
+            kernel_workspace/diagnostics/**
+            kernel_workspace/android-kernel/**/*.rej
+          if-no-files-found: ignore
+
+      - name: Send notifications
+        if: success() && env.DRY_RUN != 'true'
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_THREAD_ID: ${{ secrets.TG_THREAD_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: bash scripts/notify.sh
 
   # Publishing is a separate job so the build itself runs with a read-only
   # token; only this job gets contents:write, and only when asked for.
   release:
     name: Publish release
     needs: build
-    if: inputs.publish_release
+    if: inputs.publish_release && needs.build.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -247,7 +322,7 @@ jobs:
           path: artifacts
           merge-multiple: false
 
-      - name: Package AnyKernel3 as a flashable zip
+      - name: Package release assets
         run: |
           mkdir -p release
           shopt -s nullglob
@@ -256,7 +331,7 @@ jobs:
             (cd "$dir" && zip -qr9 "${GITHUB_WORKSPACE}/release/${name}.zip" .)
             echo "packed ${name}.zip"
           done
-          for f in artifacts/*/Image* artifacts/*/boot.img artifacts/*/dtbo.img; do
+          for f in artifacts/*/Image* artifacts/*/zImage* artifacts/*/bzImage artifacts/*/vmlinux artifacts/*/boot.img artifacts/*/dtbo.img artifacts/meta-*/SHA256SUMS artifacts/meta-*/build-manifest.json artifacts/meta-*/defconfig.diff; do
             [ -f "$f" ] && cp "$f" release/
           done
           ls -la release/
@@ -264,7 +339,7 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
         with:
-          tag_name: ${{ needs.build.outputs.device }}-${{ needs.build.outputs.build_time }}
+          tag_name: ${{ needs.build.outputs.release_tag }}
           name: ${{ needs.build.outputs.device }} · ${{ needs.build.outputs.ksu_name }} · ${{ needs.build.outputs.build_time }}
           body: |
             | | |
@@ -272,7 +347,12 @@ jobs:
             | Device | `${{ needs.build.outputs.device }}` |
             | Kernel | `${{ needs.build.outputs.kernel_release }}` |
             | KernelSU | `${{ needs.build.outputs.ksu_name }}` @ `${{ needs.build.outputs.ksu_version }}` |
+            | Manager APK | ${{ needs.build.outputs.ksu_manager_url || 'N/A' }} |
             | SUSFS | `${{ needs.build.outputs.susfs_version || 'not applied' }}` |
+            | Baseband-guard | `${{ needs.build.outputs.bbg_enabled }}` |
+            | LXC | `${{ needs.build.outputs.lxc_enabled }}` |
+            | Docker | `${{ needs.build.outputs.docker_enabled }}` |
+            | KPM | `${{ needs.build.outputs.kpm_enabled }}` |
 
-            Flash the AnyKernel3 zip from a custom recovery.
+            Flash the AnyKernel3 zip from a custom recovery. Verify artifacts against `SHA256SUMS`.
           files: release/*
