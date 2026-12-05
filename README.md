@@ -17,7 +17,7 @@
 | `3.18` `4.4` `4.9` `4.14` `4.19` `5.4` | Non-GKI，完整支持（`3.18`/`4.4` 同时支持 GCC `USE_GCC_COMPILER=true` 与 Clang `USE_GCC_COMPILER=false`） |
 | `5.10` `5.15` `6.1` `6.6` `6.12` `6.18` | GKI 源码树，使用 `make` 构建 |
 
-> 本仓库构建的是**源码内置（built-in）**内核。若你只想要 GKI 的 LKM 模块（`kernelsu.ko`），请直接用上游的 DDK 方案。
+> 本仓库构建的是 **源码内置（built-in）** 内核。若你只想要 GKI 的 LKM 模块（`kernelsu.ko`），请直接用上游的 DDK 方案。
 
 ### 示例配置一览（`3.18` – `6.18`）
 
