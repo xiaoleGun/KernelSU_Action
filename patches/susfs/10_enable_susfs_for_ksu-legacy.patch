@@ -98,7 +98,7 @@ diff -ruN legacy-all/kernel/Kconfig legacy-work/kernel/Kconfig
 +
 +config KSU_SUSFS_TRY_UMOUNT
 +    bool "Enable to use ksu's ksu_try_umount"
-+    depends on KSU_SUSFS
++    depends on KSU_SUSFS_SUS_MOUNT
 +    default y
 +    help
 +      - Allow using ksu_try_umount to umount other user-defined mount paths prior to ksu's default umount paths.
