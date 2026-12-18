@@ -71,7 +71,8 @@ Set `ENABLE_SUSFS=true`. Patches come from [susfs4ksu](https://gitlab.com/simonp
 
 Boolean/tristate `KSU_SUSFS*` Kconfig options are discovered dynamically from the patched tree (string/int/hex options are skipped automatically).
 
-> **Known rough edge**: susfs4ksu's non-GKI branches have not been updated since early 2025 and still target KernelSU's old flat source layout. For pre-5.10 trees needing SUSFS, `KSU_VARIANT=sukisu-nova` with `KSU_REF=builtin` is the cleanest choice.
+- KernelSU-Next `legacy` and pinned revisions with the same layout use the local SUSFS v1.5.5 port. The script checks the version before copying files and preserves KernelSU-Next's Manager signature policy. Variants with built-in SUSFS, such as SukiSU-Nova `builtin`, skip the KernelSU-side patch.
+- For 4.19 kernels using SUSFS v1.5.5 from `kernel-4.19`, the script tries the sm8250 patch first. It falls back to the upstream patch only on a dry-run mismatch. A write error stops the build and may leave partial changes. Restart with a clean source tree.
 
 ## LXC & Docker support (independently selectable)
 

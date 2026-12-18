@@ -80,7 +80,8 @@
 
 自动映射不对时用 `SUSFS_BRANCH` 手动指定。可用 `SUSFS_DISABLE_LOG=true` 关闭内核日志输出。脚本会自动扫描打入的 Kconfig 中所有布尔/三态 `KSU_SUSFS*` 选项（自动跳过字符串/整型配置，防止误写 `=y`）。
 
-> **已知坑**：susfs4ksu 的 Non-GKI 分支自 2025 年初就没再更新，仍然针对 KernelSU 的旧扁平目录结构。旧内核需要 SUSFS 推荐 `KSU_VARIANT=sukisu-nova` + `KSU_REF=builtin`。
+- KernelSU-Next 的 `legacy` 分支和采用相同目录结构的固定版本使用仓库内的 SUSFS v1.5.5 适配补丁。脚本会在复制文件前检查版本，并保留 KernelSU-Next 自身的 Manager 签名规则。自带 SUSFS 的分支（如 SukiSU-Nova 的 `builtin`）会跳过 KernelSU 侧补丁。
+- 4.19 内核使用 `kernel-4.19` 的 SUSFS v1.5.5 时，优先尝试 sm8250 补丁。只有预检不匹配才回退上游补丁。写入失败会终止构建，源码可能已被部分修改，请从干净的源码重新构建。
 
 ## LXC 与 Docker 容器支持（独立可选）
 

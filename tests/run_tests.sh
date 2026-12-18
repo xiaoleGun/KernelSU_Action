@@ -410,6 +410,36 @@ test_susfs_patches() {
 	) || rc=$?
 	assert_eq "$rc" 1 "SUSFS aborts on write error"
 	assert_eq "$(cat "$WORKSPACE/attempts")" "$override" "SUSFS no retry after write error"
+
+	local ksu="$KERNEL_DIR/$KSU_DIR" ref
+	KSU_VARIANT=kernelsu-next
+	KSU_SUSFS_BUNDLED_REFS=-
+	mkdir -p "$ksu/kernel/compat" "$ksu/kernel/hook" "$ksu/kernel/supercall" "$kp/KernelSU"
+	: >"$ksu/kernel/compat/kernel_compat.c"
+	: >"$ksu/kernel/hook/lsm_hooks.c"
+	: >"$ksu/kernel/supercall/dispatch.c"
+	cp "$override" "$REPO_ROOT/patches/susfs/10_enable_susfs_for_ksu-legacy.patch"
+	cp "$upstream" "$kp/KernelSU/10_enable_susfs_for_ksu.patch"
+	for ref in legacy e5f5ec99; do
+		KSU_REF_RESOLVED=$ref
+		printf 'generic\n' >"$KERNEL_DIR/target"
+		printf 'sm8250\n' >"$ksu/target"
+		assert_ok "SUSFS legacy port for $ref" run_susfs_fixture
+		assert_contains "$ksu/target" '^local$' "SUSFS legacy result for $ref"
+	done
+
+	printf '#define SUSFS_VERSION "v2.4.0"\n' >"$kp/include/linux/susfs.h"
+	printf 'generic\n' >"$KERNEL_DIR/target"
+	assert_fail "SUSFS legacy rejects incompatible API" run_susfs_fixture
+	assert_contains "$KERNEL_DIR/target" '^generic$' "version check before kernel patch"
+	assert_contains "$KERNEL_DIR/include/linux/susfs.h" 'v1\.5\.5' "version check before copy"
+
+	KSU_REF_RESOLVED=dev
+	rm "$ksu/kernel/compat/kernel_compat.c"
+	printf 'generic\n' >"$ksu/target"
+	assert_ok "SUSFS dev keeps upstream patches" run_susfs_fixture
+	assert_contains "$ksu/target" '^upstream$' "SUSFS dev result"
+	assert_not_contains "$WORKSPACE/susfs.log" 'sm8250' "SUSFS v2 bypasses local 50 patch"
 }
 
 test_patches() {

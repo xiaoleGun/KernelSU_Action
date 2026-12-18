@@ -51,6 +51,18 @@ susfs_branch_for() {
 	esac
 }
 
+# setup.sh also accepts tags and commit IDs. Identify the modular legacy
+# layout by files touched by the port, which are absent from the dev tree.
+susfs_next_legacy() {
+	local dir=$1 ref=${KSU_REF_RESOLVED:-${KSU_REF:-}}
+	[ "${KSU_VARIANT:-}" = "kernelsu-next" ] || return 1
+	[ "$ref" = "legacy" ] || {
+		[ -f "$dir/kernel/compat/kernel_compat.c" ] &&
+		[ -f "$dir/kernel/hook/lsm_hooks.c" ] &&
+		[ -f "$dir/kernel/supercall/dispatch.c" ]
+	}
+}
+
 susfs_apply() {
 	local repo=${SUSFS_REPO:-https://gitlab.com/simonpunk/susfs4ksu.git}
 	local branch=${SUSFS_BRANCH:-auto}
@@ -76,10 +88,27 @@ susfs_apply() {
 	local kp="${susfs_dir}/kernel_patches"
 	[ -d "$kp" ] || die "unexpected susfs4ksu layout: ${kp} missing"
 
+	# Check the ABI before copying files or modifying either source tree.
+	local sv ksu_dir="${KERNEL_DIR}/${KSU_DIR:-KernelSU}" bundled=false
+	local ksu_patch="${kp}/KernelSU/10_enable_susfs_for_ksu.patch"
+	[ -f "$kp/fs/susfs.c" ] && [ -f "$kp/include/linux/susfs.h" ] \
+		|| die "missing SUSFS sources in $kp"
+	sv=$(sed -nE 's/.*SUSFS_VERSION[[:space:]]+"([^"]+)".*/\1/p' \
+		"$kp/include/linux/susfs.h" | head -n1)
+	if susfs_is_bundled; then
+		bundled=true
+	elif [ -d "$ksu_dir" ] && susfs_next_legacy "$ksu_dir"; then
+		[ "${sv#v}" = "1.5.5" ] \
+			|| die "KernelSU-Next legacy requires SUSFS v1.5.5 for the local port; $branch provides ${sv:-an unknown version}"
+		ksu_patch="$REPO_ROOT/patches/susfs/10_enable_susfs_for_ksu-legacy.patch"
+		[ -f "$ksu_patch" ] || die "missing KernelSU-Next legacy patch: $ksu_patch"
+		info "using local SUSFS KernelSU patch override: $ksu_patch"
+	fi
+
 	# 1. Drop in the SUSFS sources. The non-GKI branches carry sus_su.c too.
 	info "copying SUSFS sources into the kernel tree"
-	cp -v "${kp}/fs/"*.c              "${KERNEL_DIR}/fs/"            2>/dev/null || true
-	cp -v "${kp}/include/linux/"*.h   "${KERNEL_DIR}/include/linux/" 2>/dev/null || true
+	cp -v "${kp}/fs/"*.c "${KERNEL_DIR}/fs/" || die "failed to copy SUSFS sources"
+	cp -v "${kp}/include/linux/"*.h "${KERNEL_DIR}/include/linux/" || die "failed to copy SUSFS headers"
 
 	# 2. Patch the kernel itself.
 	local kernel_patch="${kp}/50_add_susfs_in_${branch}.patch"
@@ -87,7 +116,8 @@ susfs_apply() {
 	# upstream kernel-4.19 patch (see patches/susfs/).
 	local local_kernel_patch="$REPO_ROOT/patches/susfs/50_add_susfs_in_kernel-4.19-sm8250.patch"
 	local applied=0
-	if [ "$branch" = "kernel-4.19" ] && [ -f "$local_kernel_patch" ]; then
+	if [ "$kver" = "4.19" ] && [ "$branch" = "kernel-4.19" ] &&
+	   [ "${sv#v}" = "1.5.5" ] && [ -f "$local_kernel_patch" ]; then
 		info "trying local SUSFS kernel patch override: $local_kernel_patch"
 		if try_kernel_patch "$local_kernel_patch"; then
 			applied=1
@@ -112,18 +142,7 @@ susfs_apply() {
 	# 3. Patch the KernelSU side -- but only when the variant does not already
 	#    ship SUSFS support. SukiSU-Nova's 'builtin' branch, for instance,
 	#    declares CONFIG_KSU_SUSFS itself; applying the patch on top conflicts.
-	local ksu_dir="${KERNEL_DIR}/${KSU_DIR:-KernelSU}"
-	local ksu_patch="${kp}/KernelSU/10_enable_susfs_for_ksu.patch"
-	# Local override: KernelSU-Next legacy branch uses the modular layout,
-	# which the upstream 10_enable patch (flat layout) does not apply to.
-	# Use the ported patch in patches/susfs/ for that variant and ref.
-	local local_ksu_patch="$REPO_ROOT/patches/susfs/10_enable_susfs_for_ksu-legacy.patch"
-	if [ "${KSU_VARIANT:-}" = "kernelsu-next" ] && [ "${KSU_REF_RESOLVED:-${KSU_REF:-}}" = "legacy" ] && [ -f "$local_ksu_patch" ]; then
-		ksu_patch="$local_ksu_patch"
-		info "using local SUSFS KernelSU patch override: $ksu_patch"
-	fi
-
-	if susfs_is_bundled; then
+	if $bundled; then
 		info "${KSU_NAME:-the selected variant} already bundles SUSFS at ref '${KSU_REF_RESOLVED:-}'; skipping 10_enable_susfs_for_ksu.patch"
 	elif [ ! -d "$ksu_dir" ]; then
 		warn "KernelSU directory ${ksu_dir} not found; skipping the KernelSU-side SUSFS patch"
@@ -141,9 +160,6 @@ susfs_apply() {
 	fi
 
 	# Record the SUSFS version for the build summary.
-	local sv
-	sv=$(sed -nE 's/.*SUSFS_VERSION[[:space:]]+"([^"]+)".*/\1/p' \
-		"${KERNEL_DIR}/include/linux/susfs.h" 2>/dev/null | head -n1)
 	export_env SUSFS_VERSION "${sv:-unknown}"
 	export_env SUSFS_BRANCH_RESOLVED "$branch"
 	ok "SUSFS ${sv:-?} applied from branch ${branch}"
