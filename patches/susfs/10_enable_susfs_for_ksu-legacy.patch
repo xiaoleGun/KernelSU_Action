@@ -225,14 +225,16 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
  
  static bool ksu_kernel_umount_enabled = true;
  
-@@ -95,8 +99,19 @@
+@@ -95,8 +99,21 @@
      ksu_umount_mnt(mnt, &path, flags);
  }
  
 +#ifdef CONFIG_KSU_SUSFS
-+/* fs/susfs.c (50 patch) calls this name; legacy try_umount is static. */
-+void ksu_try_umount(const char *mnt, int flags)
++/* Match the SUSFS v1.5.5 ABI. The legacy helper only takes a path and flags. */
++void ksu_try_umount(const char *mnt, bool check_mnt, int flags, uid_t uid)
 +{
++	(void)check_mnt;
++	(void)uid;
 +	try_umount(mnt, flags);
 +}
 +#endif
@@ -245,7 +247,7 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
  };
  
  static void umount_tw_func(struct callback_head *cb)
-@@ -104,6 +119,10 @@
+@@ -104,6 +121,10 @@
  	struct umount_tw *tw = container_of(cb, struct umount_tw, cb);
  	const struct cred *saved = override_creds(ksu_cred);
  
@@ -256,7 +258,7 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
      struct mount_entry *entry;
      down_read(&mount_list_lock);
      list_for_each_entry(entry, &mount_list, list) {
-@@ -117,6 +136,21 @@
+@@ -117,6 +138,21 @@
  	kfree(tw);
  }
  
@@ -278,7 +280,7 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
  int ksu_handle_umount(uid_t old_uid, uid_t new_uid)
  {
  	struct umount_tw *tw;
-@@ -141,6 +175,12 @@
+@@ -141,6 +177,12 @@
  	// 4. Webview zygote forked from zygote: zygote -> webview_zygote
  	// 5. Isolated process forked from app zygote: appuid -> isolated_process (already handled by 3)
  	// 6. Isolated process forked from webview zygote (already handled by 4)
@@ -291,7 +293,7 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
  	if (!is_appuid(new_uid) && new_uid != WEBVIEW_ZYGOTE_UID && !is_isolated_process(new_uid)) {
  		return 0;
  	}
-@@ -159,6 +199,9 @@
+@@ -159,6 +201,9 @@
  		return 0;
  	}
  	// umount the target mnt
@@ -301,7 +303,7 @@ diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/k
  	pr_info("handle umount for uid: %d, pid: %d\n", new_uid, current->pid);
  
  	tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
-@@ -166,6 +209,9 @@
+@@ -166,6 +211,9 @@
  		return 0;
  
  	tw->cb.func = umount_tw_func;
@@ -372,23 +374,6 @@ diff -ruN legacy-all/kernel/hook/setuid_hook.c legacy-work/kernel/hook/setuid_ho
      }
  
      // Handle kernel umount
-diff -ruN legacy-all/kernel/manager/apk_sign.c legacy-work/kernel/manager/apk_sign.c
---- a/kernel/manager/apk_sign.c
-+++ b/kernel/manager/apk_sign.c
-@@ -367,5 +367,13 @@
- 
- bool is_manager_apk(char *path)
- {
-+#ifdef CONFIG_KSU_SUSFS
-+	return (check_v2_signature(path, EXPECTED_MANAGER_SIZE,
-+				   EXPECTED_MANAGER_HASH) ||
-+		check_v2_signature(
-+			path, 384,
-+			"7e0c6d7278a3bb8e364e0fcba95afaf3666cf5ff3c245a3b63c8833bd0445cc4")); // 5ec1cff
-+#else
- 	return check_v2_signature(path, EXPECTED_MANAGER_SIZE, EXPECTED_MANAGER_HASH);
-+#endif
- }
 diff -ruN legacy-all/kernel/selinux/rules.c legacy-work/kernel/selinux/rules.c
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
