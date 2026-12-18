@@ -1,0 +1,1026 @@
+diff -ruN legacy-all/kernel/Kbuild legacy-work/kernel/Kbuild
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -55,6 +55,14 @@
+ endif
+ endif
+ 
++ifeq ($(CONFIG_KSU_SUSFS),y)
++ifeq ($(shell test -e $(srctree)/fs/susfs.c; echo $$?),0)
++$(info -- SUSFS: fs/susfs.c found, building with SUSFS support)
++else
++$(warning -- SUSFS: CONFIG_KSU_SUSFS=y but fs/susfs.c missing, apply 50_add_susfs patch first)
++endif
++endif
++
+ ccflags-y += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
+ ccflags-y += -I$(objtree)/security/selinux -include $(srctree)/include/uapi/asm-generic/errno.h
+ 
+diff -ruN legacy-all/kernel/Kconfig legacy-work/kernel/Kconfig
+--- a/kernel/Kconfig
++++ b/kernel/Kconfig
+@@ -72,4 +72,136 @@
+ 
+ endchoice
+ 
++menu "KernelSU - SUSFS"
++config KSU_SUSFS
++    bool "KernelSU addon - SUSFS"
++    depends on KSU
++    default y
++    help
++      Patch and Enable SUSFS to kernel with KernelSU.
++
++config KSU_SUSFS_HAS_MAGIC_MOUNT
++    bool "Say yes if the current KernelSU repo has magic mount implemented (default n)"
++    depends on KSU
++    default n
++    help
++      - Enable to indicate that the current SUSFS kernel supports the auto hide features for 5ec1cff's Magic Mount KernelSU
++      - Every mounts from /debug_ramdisk/workdir will be treated as magic mount and processed differently by susfs
++
++config KSU_SUSFS_SUS_PATH
++    bool "Enable to hide suspicious path (NOT recommended)"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow hiding the user-defined path and all its sub-paths from various system calls.
++      - tmpfs filesystem is not allowed to be added. 
++      - Effective only on zygote spawned user app process.
++      - Use with cautious as it may cause performance loss and will be vulnerable to side channel attacks,
++        just disable this feature if it doesn't work for you or you don't need it at all.
++
++config KSU_SUSFS_SUS_MOUNT
++    bool "Enable to hide suspicious mounts"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow hiding the user-defined mount paths from /proc/self/[mounts|mountinfo|mountstat].
++      - Effective on all processes for hiding mount entries.
++      - Mounts mounted by process with ksu domain will be forced to be assigned the dev name "KSU".
++      - mnt_id and mnt_group_id of the sus mount will be assigned to a much bigger number to solve the issue of id not being contiguous.  
++
++config KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
++    bool "Enable to hide KSU's default mounts automatically (experimental)"
++    depends on KSU_SUSFS_SUS_MOUNT
++    default y
++    help
++      - Automatically add KSU's default mounts to sus_mount.
++      - No susfs command is needed in userspace.
++      - Only mount operation from process with ksu domain will be checked.
++
++config KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
++    bool "Enable to hide suspicious bind mounts automatically (experimental)"
++    depends on KSU_SUSFS_SUS_MOUNT
++    default y
++    help
++      - Automatically add binded mounts to sus_mount.
++      - No susfs command is needed in userspace.
++      - Only mount operation from process with ksu domain will be checked.
++
++config KSU_SUSFS_SUS_KSTAT
++    bool "Enable to spoof suspicious kstat"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow spoofing the kstat of user-defined file/directory.
++      - Effective only on zygote spawned user app process.
++
++config KSU_SUSFS_SUS_OVERLAYFS
++    bool "Enable to automatically spoof kstat and kstatfs for overlayed files/directories"
++    depends on KSU_SUSFS
++    default n
++    help
++      - Automatically spoof the kstat and kstatfs for overlayed files/directories.
++      - Enable it if you are using legacy KernelSU and dont have auto hide features enabled.
++      - No susfs command is needed in userspace.
++      - Effective on all processes.
++
++config KSU_SUSFS_TRY_UMOUNT
++    bool "Enable to use ksu's ksu_try_umount"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow using ksu_try_umount to umount other user-defined mount paths prior to ksu's default umount paths.
++      - Effective on all NO-root-access-granted processes.
++
++config KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
++    bool "Enable to add bind mounts to ksu's ksu_try_umount automatically (experimental)"
++    depends on KSU_SUSFS_TRY_UMOUNT
++    default y
++    help
++      - Automatically add binded mounts to ksu's ksu_try_umount.
++      - No susfs command is needed in userspace.
++      - Only mount operation from process with ksu domain will be checked.
++
++config KSU_SUSFS_SPOOF_UNAME
++    bool "Enable to spoof uname"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow spoofing the string returned by uname syscall to user-defined string.
++      - Effective on all processes.
++      
++config KSU_SUSFS_ENABLE_LOG
++    bool "Enable logging susfs log to kernel"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow logging susfs log to kernel, uncheck it to completely disable all susfs log.
++
++config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
++    bool "Enable to automatically hide ksu and susfs symbols from /proc/kallsyms"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Automatically hide ksu and susfs symbols from '/proc/kallsyms'.
++      - Effective on all processes.
++
++config KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
++    bool "Enable to spoof /proc/bootconfig (gki) or /proc/cmdline (non-gki)"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Spoof the output of /proc/bootconfig (gki) or /proc/cmdline (non-gki) with a user-defined file.
++      - Effective on all processes.
++
++config KSU_SUSFS_OPEN_REDIRECT
++    bool "Enable to redirect a path to be opened with another path (experimental)"
++    depends on KSU_SUSFS
++    default y
++    help
++      - Allow redirecting a target path to be opened with another user-defined path.
++      - Effective only on processes with uid < 2000.
++      - Please be reminded that process with open access to the target and redirected path can be detected.
++
++endmenu
++
+ endmenu
+diff -ruN legacy-all/kernel/compat/kernel_compat.c legacy-work/kernel/compat/kernel_compat.c
+--- a/kernel/compat/kernel_compat.c
++++ b/kernel/compat/kernel_compat.c
+@@ -172,3 +172,13 @@
+ 	return newp;
+ }
+ #endif
++
++#undef ksu_access_ok
++int ksu_access_ok(const void *addr, unsigned long size)
++{
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++	return access_ok(VERIFY_READ, addr, size);
++#else
++	return access_ok(addr, size);
++#endif
++}
+diff -ruN legacy-all/kernel/compat/kernel_compat.h legacy-work/kernel/compat/kernel_compat.h
+--- a/kernel/compat/kernel_compat.h
++++ b/kernel/compat/kernel_compat.h
+@@ -137,3 +137,10 @@
+ #endif
+ 
+ #endif // #ifndef __KSU_H_KERNEL_COMPAT
++
++#ifndef KSU_INIT_USERNS
++#define KSU_INIT_USERNS init_user_ns
++#endif
++
++#undef ksu_access_ok
++extern int ksu_access_ok(const void *addr, unsigned long size);
+diff -ruN legacy-all/kernel/core/init.c legacy-work/kernel/core/init.c
+--- a/kernel/core/init.c
++++ b/kernel/core/init.c
+@@ -24,6 +24,9 @@
+ #include "feature/selinux_hide.h"
+ #include "feature/shell_su_adb_only.h"
+ #include "feature/adb_root.h"
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs.h>
++#endif
+ 
+ extern void __init ksu_lsm_hook_init(void);
+ extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+@@ -128,6 +131,10 @@
+ 		pr_alert("shell is allowed at init!");
+ 	}
+ 
++#ifdef CONFIG_KSU_SUSFS
++	susfs_init();
++#endif
++
+     ksu_cred = prepare_creds();
+     if (!ksu_cred) {
+         pr_err("prepare cred failed!\n");
+diff -ruN legacy-all/kernel/feature/kernel_umount.c legacy-work/kernel/feature/kernel_umount.c
+--- a/kernel/feature/kernel_umount.c
++++ b/kernel/feature/kernel_umount.c
+@@ -21,6 +21,10 @@
+ #include "runtime/ksud_boot.h"
+ #include "ksu.h"
+ #include "compat/kernel_compat.h"
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs.h>
++extern bool susfs_is_umount_for_zygote_system_process_enabled;
++#endif
+ 
+ static bool ksu_kernel_umount_enabled = true;
+ 
+@@ -95,8 +99,19 @@
+     ksu_umount_mnt(mnt, &path, flags);
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS
++/* fs/susfs.c (50 patch) calls this name; legacy try_umount is static. */
++void ksu_try_umount(const char *mnt, int flags)
++{
++	try_umount(mnt, flags);
++}
++#endif
++
+ struct umount_tw {
+ 	struct callback_head cb;
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++	uid_t uid;
++#endif
+ };
+ 
+ static void umount_tw_func(struct callback_head *cb)
+@@ -104,6 +119,10 @@
+ 	struct umount_tw *tw = container_of(cb, struct umount_tw, cb);
+ 	const struct cred *saved = override_creds(ksu_cred);
+ 
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++    /* susfs try_umount first, then ksu default umount list */
++    susfs_try_umount(tw->uid);
++#endif
+     struct mount_entry *entry;
+     down_read(&mount_list_lock);
+     list_for_each_entry(entry, &mount_list, list) {
+@@ -117,6 +136,21 @@
+ 	kfree(tw);
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++/* called from fs/namespace.c (50 patch) on umount syscall path */
++void susfs_try_umount_all(uid_t uid)
++{
++	susfs_try_umount(uid);
++	try_umount("/system", 0);
++	try_umount("/system_ext", 0);
++	try_umount("/vendor", 0);
++	try_umount("/product", 0);
++	try_umount("/odm", 0);
++	try_umount("/data/adb/modules", MNT_DETACH);
++	try_umount("/debug_ramdisk", MNT_DETACH);
++}
++#endif
++
+ int ksu_handle_umount(uid_t old_uid, uid_t new_uid)
+ {
+ 	struct umount_tw *tw;
+@@ -141,6 +175,12 @@
+ 	// 4. Webview zygote forked from zygote: zygote -> webview_zygote
+ 	// 5. Isolated process forked from app zygote: appuid -> isolated_process (already handled by 3)
+ 	// 6. Isolated process forked from webview zygote (already handled by 4)
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++	/* zygote spawned system process: umount if flag file existed */
++	if (susfs_is_umount_for_zygote_system_process_enabled &&
++	    is_zygote(current_cred()) && new_uid < 10000 && new_uid >= 1000)
++		goto do_umount;
++#endif
+ 	if (!is_appuid(new_uid) && new_uid != WEBVIEW_ZYGOTE_UID && !is_isolated_process(new_uid)) {
+ 		return 0;
+ 	}
+@@ -159,6 +199,9 @@
+ 		return 0;
+ 	}
+ 	// umount the target mnt
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++do_umount:
++#endif
+ 	pr_info("handle umount for uid: %d, pid: %d\n", new_uid, current->pid);
+ 
+ 	tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
+@@ -166,6 +209,9 @@
+ 		return 0;
+ 
+ 	tw->cb.func = umount_tw_func;
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++	tw->uid = new_uid;
++#endif
+ 
+ 	int err = task_work_add(current, &tw->cb, TWA_RESUME);
+ 	if (err) {
+diff -ruN legacy-all/kernel/hook/lsm_hooks.c legacy-work/kernel/hook/lsm_hooks.c
+--- a/kernel/hook/lsm_hooks.c
++++ b/kernel/hook/lsm_hooks.c
+@@ -125,6 +125,17 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS
++extern int ksu_handle_susfs_prctl(int option, unsigned long arg2,
++				  unsigned long arg3, unsigned long arg4,
++				  unsigned long arg5);
++static int ksu_task_prctl(int option, unsigned long arg2, unsigned long arg3,
++			  unsigned long arg4, unsigned long arg5)
++{
++	return ksu_handle_susfs_prctl(option, arg2, arg3, arg4, arg5);
++}
++#endif
++
+ static struct security_hook_list ksu_hooks[] = {
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0) ||                           \
+ 	defined(CONFIG_IS_HW_HISI) || defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+@@ -132,7 +143,10 @@
+ #endif
+ 	LSM_HOOK_INIT(inode_permission, ksu_inode_permission),
+ 	LSM_HOOK_INIT(inode_rename, ksu_inode_rename),
+-	LSM_HOOK_INIT(task_fix_setuid, ksu_task_fix_setuid)
++	LSM_HOOK_INIT(task_fix_setuid, ksu_task_fix_setuid),
++#ifdef CONFIG_KSU_SUSFS
++	LSM_HOOK_INIT(task_prctl, ksu_task_prctl)
++#endif
+ };
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
+diff -ruN legacy-all/kernel/hook/setuid_hook.c legacy-work/kernel/hook/setuid_hook.c
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -25,6 +25,9 @@
+ #include "hook/hook_manager.h"
+ #include "feature/kernel_umount.h"
+ #include "compat/kernel_compat.h"
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++#endif
+ 
+ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
+ {
+@@ -67,6 +70,14 @@
+ #ifdef KSU_KPROBES_HOOK
+ 		ksu_clear_task_tracepoint_flag_if_needed(current);
+ #endif
++#ifdef CONFIG_KSU_SUSFS
++	if (is_appuid(new_uid)) {
++		task_lock(current);
++		current->susfs_task_state |=
++			TASK_STRUCT_NON_ROOT_USER_APP_PROC;
++		task_unlock(current);
++	}
++#endif
+     }
+ 
+     // Handle kernel umount
+diff -ruN legacy-all/kernel/manager/apk_sign.c legacy-work/kernel/manager/apk_sign.c
+--- a/kernel/manager/apk_sign.c
++++ b/kernel/manager/apk_sign.c
+@@ -367,5 +367,13 @@
+ 
+ bool is_manager_apk(char *path)
+ {
++#ifdef CONFIG_KSU_SUSFS
++	return (check_v2_signature(path, EXPECTED_MANAGER_SIZE,
++				   EXPECTED_MANAGER_HASH) ||
++		check_v2_signature(
++			path, 384,
++			"7e0c6d7278a3bb8e364e0fcba95afaf3666cf5ff3c245a3b63c8833bd0445cc4")); // 5ec1cff
++#else
+ 	return check_v2_signature(path, EXPECTED_MANAGER_SIZE, EXPECTED_MANAGER_HASH);
++#endif
+ }
+diff -ruN legacy-all/kernel/selinux/rules.c legacy-work/kernel/selinux/rules.c
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -152,6 +152,10 @@
+     ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL);
+     // we need to umount modules in zygote
+     ksu_allow(db, "zygote", "adb_data_file", "dir", "search");
++#ifdef CONFIG_KSU_SUSFS
++    // Allow umount in zygote process without installing zygisk
++    ksu_allow(db, "zygote", "labeledfs", "filesystem", "unmount");
++#endif
+ 
+     // copied from Magisk rules
+     // suRights
+diff -ruN legacy-all/kernel/selinux/selinux.c legacy-work/kernel/selinux/selinux.c
+--- a/kernel/selinux/selinux.c
++++ b/kernel/selinux/selinux.c
+@@ -208,6 +208,11 @@
+     } else {
+         pr_info("Cached ksu_file SID: %u\n", ksu_file_sid);
+     }
++#ifdef CONFIG_KSU_SUSFS
++    susfs_set_ksu_sid();
++    susfs_set_zygote_sid();
++    susfs_set_init_sid();
++#endif
+ }
+ 
+ /*
+@@ -285,3 +290,76 @@
+     }
+     commit_creds(cred);
+ }
++
++#ifdef CONFIG_KSU_SUSFS
++u32 susfs_ksu_sid = 0;
++u32 susfs_init_sid = 0;
++u32 susfs_zygote_sid = 0;
++
++bool susfs_is_sid_equal(const struct cred *cred, u32 sid2)
++{
++	const struct task_security_struct *tsec;
++
++	if (!cred)
++		return false;
++	tsec = selinux_cred(cred);
++	if (!tsec)
++		return false;
++	return tsec->sid == sid2;
++}
++
++u32 susfs_get_sid_from_name(const char *secctx_name)
++{
++	u32 out_sid = 0;
++	int err;
++
++	if (!secctx_name)
++		return 0;
++	err = security_secctx_to_secid(secctx_name, strlen(secctx_name),
++					   &out_sid);
++	if (err) {
++		pr_err("failed getting sid from secctx_name: %s, err: %d\n",
++		       secctx_name, err);
++		return 0;
++	}
++	return out_sid;
++}
++
++u32 susfs_get_current_sid(void)
++{
++	return current_sid();
++}
++
++/* legacy already caches these sids in cache_sid(); reuse them.
++ * Note KERNEL_SU_CONTEXT is u:r:ksu:s0 here, not u:r:su:s0. */
++void susfs_set_zygote_sid(void)
++{
++	susfs_zygote_sid = cached_zygote_sid;
++}
++
++bool susfs_is_current_zygote_domain(void)
++{
++	return unlikely(susfs_zygote_sid &&
++			current_sid() == susfs_zygote_sid);
++}
++
++void susfs_set_ksu_sid(void)
++{
++	susfs_ksu_sid = cached_su_sid;
++}
++
++bool susfs_is_current_ksu_domain(void)
++{
++	return unlikely(susfs_ksu_sid && current_sid() == susfs_ksu_sid);
++}
++
++void susfs_set_init_sid(void)
++{
++	susfs_init_sid = cached_init_sid;
++}
++
++bool susfs_is_current_init_domain(void)
++{
++	return unlikely(susfs_init_sid && current_sid() == susfs_init_sid);
++}
++#endif
+diff -ruN legacy-all/kernel/selinux/selinux.h legacy-work/kernel/selinux/selinux.h
+--- a/kernel/selinux/selinux.h
++++ b/kernel/selinux/selinux.h
+@@ -67,4 +67,19 @@
+ 
+ extern u32 ksu_file_sid;
+ 
++#ifdef CONFIG_KSU_SUSFS
++extern u32 susfs_ksu_sid;
++extern u32 susfs_init_sid;
++extern u32 susfs_zygote_sid;
++bool susfs_is_sid_equal(const struct cred *cred, u32 sid2);
++u32 susfs_get_sid_from_name(const char *secctx_name);
++u32 susfs_get_current_sid(void);
++void susfs_set_zygote_sid(void);
++bool susfs_is_current_zygote_domain(void);
++void susfs_set_ksu_sid(void);
++bool susfs_is_current_ksu_domain(void);
++void susfs_set_init_sid(void);
++bool susfs_is_current_init_domain(void);
++#endif
++
+ #endif
+diff -ruN legacy-all/kernel/supercall/dispatch.c legacy-work/kernel/supercall/dispatch.c
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -28,6 +28,359 @@
+ #include "infra/symbol_resolver.h"
+ #include "preinit/preinit.h"
+ 
++
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs.h>
++#include <linux/namei.h>
++
++bool susfs_is_allow_su(void)
++{
++	if (is_manager())
++		return true;
++	return ksu_is_allow_uid(current_uid().val);
++}
++
++extern bool susfs_is_mnt_devname_ksu(struct path *path);
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++extern void susfs_run_try_umount_for_current_mnt_ns(void);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++bool susfs_is_umount_for_zygote_system_process_enabled = false;
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
++extern bool susfs_is_auto_add_sus_bind_mount_enabled;
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
++extern bool susfs_is_auto_add_sus_ksu_default_mount_enabled;
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
++extern bool susfs_is_auto_add_try_umount_for_bind_mount_enabled;
++#endif
++
++static void susfs_on_post_fs_data(void)
++{
++	struct path path;
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++	if (!kern_path(DATA_ADB_UMOUNT_FOR_ZYGOTE_SYSTEM_PROCESS, 0, &path)) {
++		susfs_is_umount_for_zygote_system_process_enabled = true;
++		path_put(&path);
++	}
++	pr_info("susfs_is_umount_for_zygote_system_process_enabled: %d\n",
++		susfs_is_umount_for_zygote_system_process_enabled);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
++	if (!kern_path(DATA_ADB_NO_AUTO_ADD_SUS_BIND_MOUNT, 0, &path)) {
++		susfs_is_auto_add_sus_bind_mount_enabled = false;
++		path_put(&path);
++	}
++	pr_info("susfs_is_auto_add_sus_bind_mount_enabled: %d\n",
++		susfs_is_auto_add_sus_bind_mount_enabled);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
++	if (!kern_path(DATA_ADB_NO_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT, 0,
++		       &path)) {
++		susfs_is_auto_add_sus_ksu_default_mount_enabled = false;
++		path_put(&path);
++	}
++	pr_info("susfs_is_auto_add_sus_ksu_default_mount_enabled: %d\n",
++		susfs_is_auto_add_sus_ksu_default_mount_enabled);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
++	if (!kern_path(DATA_ADB_NO_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT, 0,
++		       &path)) {
++		susfs_is_auto_add_try_umount_for_bind_mount_enabled = false;
++		path_put(&path);
++	}
++	pr_info("susfs_is_auto_add_try_umount_for_bind_mount_enabled: %d\n",
++		susfs_is_auto_add_try_umount_for_bind_mount_enabled);
++#endif
++}
++
++/* legacy has no prctl dispatcher (supercall is reboot+ioctl), so SUSFS
++ * commands arrive via the task_prctl LSM hook in hook/lsm_hooks.c.
++ * Returns 0 when handled, -ENOSYS to let prctl continue normally. */
++int ksu_handle_susfs_prctl(int option, unsigned long arg2, unsigned long arg3,
++			   unsigned long arg4, unsigned long arg5)
++{
++	if (option != 0xDEADBEEF)
++		return -ENOSYS;
++	if (current_uid().val == 0) {
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++		if (arg2 == CMD_SUSFS_ADD_SUS_PATH) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_sus_path))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_PATH -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_PATH -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_sus_path((struct st_susfs_sus_path __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_SUS_PATH -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++		if (arg2 == CMD_SUSFS_ADD_SUS_MOUNT) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_sus_mount))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_MOUNT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_MOUNT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_sus_mount((struct st_susfs_sus_mount __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_SUS_MOUNT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++		if (arg2 == CMD_SUSFS_ADD_SUS_KSTAT) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_sus_kstat))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_KSTAT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_KSTAT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_sus_kstat((struct st_susfs_sus_kstat __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_SUS_KSTAT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++		if (arg2 == CMD_SUSFS_UPDATE_SUS_KSTAT) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_sus_kstat))) {
++				pr_err("susfs: CMD_SUSFS_UPDATE_SUS_KSTAT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_UPDATE_SUS_KSTAT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_update_sus_kstat((struct st_susfs_sus_kstat __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_UPDATE_SUS_KSTAT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++		if (arg2 == CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_sus_kstat))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_sus_kstat((struct st_susfs_sus_kstat __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++        }
++#endif //#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++		if (arg2 == CMD_SUSFS_ADD_TRY_UMOUNT) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_try_umount))) {
++				pr_err("susfs: CMD_SUSFS_ADD_TRY_UMOUNT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_TRY_UMOUNT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_try_umount((struct st_susfs_try_umount __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_TRY_UMOUNT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++		if (arg2 == CMD_SUSFS_RUN_UMOUNT_FOR_CURRENT_MNT_NS) {
++			int error = 0;
++			susfs_run_try_umount_for_current_mnt_ns();
++			pr_info("susfs: CMD_SUSFS_RUN_UMOUNT_FOR_CURRENT_MNT_NS -> ret: %d\n", error);
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++		if (arg2 == CMD_SUSFS_SET_UNAME) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_uname))) {
++				pr_err("susfs: CMD_SUSFS_SET_UNAME -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_SET_UNAME -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_set_uname((struct st_susfs_uname __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_SET_UNAME -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++		if (arg2 == CMD_SUSFS_ENABLE_LOG) {
++			int error = 0;
++			if (arg3 != 0 && arg3 != 1) {
++				pr_err("susfs: CMD_SUSFS_ENABLE_LOG -> arg3 can only be 0 or 1\n");
++				return 0;
++			}
++			susfs_set_log(arg3);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
++		if (arg2 == CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE)) {
++				pr_err("susfs: CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_set_cmdline_or_bootconfig((char __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		if (arg2 == CMD_SUSFS_ADD_OPEN_REDIRECT) {
++			int error = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(struct st_susfs_open_redirect))) {
++				pr_err("susfs: CMD_SUSFS_ADD_OPEN_REDIRECT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_ADD_OPEN_REDIRECT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = susfs_add_open_redirect((struct st_susfs_open_redirect __user*)arg3);
++			pr_info("susfs: CMD_SUSFS_ADD_OPEN_REDIRECT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++#endif //#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		if (arg2 == CMD_SUSFS_SHOW_VERSION) {
++			int error = 0;
++			int len_of_susfs_version = strlen(SUSFS_VERSION);
++			char *susfs_version = SUSFS_VERSION;
++			if (!ksu_access_ok((void __user*)arg3, len_of_susfs_version+1)) {
++				pr_err("susfs: CMD_SUSFS_SHOW_VERSION -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_SHOW_VERSION -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = copy_to_user((void __user*)arg3, (void*)susfs_version, len_of_susfs_version+1);
++			pr_info("susfs: CMD_SUSFS_SHOW_VERSION -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++		if (arg2 == CMD_SUSFS_SHOW_ENABLED_FEATURES) {
++			int error = 0;
++			u64 enabled_features = 0;
++			if (!ksu_access_ok((void __user*)arg3, sizeof(u64))) {
++				pr_err("susfs: CMD_SUSFS_SHOW_ENABLED_FEATURES -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_SHOW_ENABLED_FEATURES -> arg5 is not accessible\n");
++				return 0;
++			}
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++			enabled_features |= (1 << 0);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++			enabled_features |= (1 << 1);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
++			enabled_features |= (1 << 2);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
++			enabled_features |= (1 << 3);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++			enabled_features |= (1 << 4);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_OVERLAYFS
++			enabled_features |= (1 << 5);
++#endif
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++			enabled_features |= (1 << 6);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
++			enabled_features |= (1 << 7);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++			enabled_features |= (1 << 8);
++#endif
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++			enabled_features |= (1 << 9);
++#endif
++#ifdef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
++			enabled_features |= (1 << 10);
++#endif
++#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
++			enabled_features |= (1 << 11);
++#endif
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++			enabled_features |= (1 << 12);
++#endif
++#ifdef CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT
++			enabled_features |= (1 << 14);
++#endif
++			error = copy_to_user((void __user*)arg3, (void*)&enabled_features, sizeof(enabled_features));
++			pr_info("susfs: CMD_SUSFS_SHOW_ENABLED_FEATURES -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++		if (arg2 == CMD_SUSFS_SHOW_VARIANT) {
++			int error = 0;
++			int len_of_variant = strlen(SUSFS_VARIANT);
++			char *susfs_variant = SUSFS_VARIANT;
++			if (!ksu_access_ok((void __user*)arg3, len_of_variant+1)) {
++				pr_err("susfs: CMD_SUSFS_SHOW_VARIANT -> arg3 is not accessible\n");
++				return 0;
++			}
++			if (!ksu_access_ok((void __user*)arg5, sizeof(error))) {
++				pr_err("susfs: CMD_SUSFS_SHOW_VARIANT -> arg5 is not accessible\n");
++				return 0;
++			}
++			error = copy_to_user((void __user*)arg3, (void*)susfs_variant, len_of_variant+1);
++			pr_info("susfs: CMD_SUSFS_SHOW_VARIANT -> ret: %d\n", error);
++			if (copy_to_user((void __user*)arg5, &error, sizeof(error)))
++				pr_info("susfs: copy_to_user() failed\n");
++			return 0;
++		}
++	}
++	return -ENOSYS;
++}
++#endif
++
+ static int do_grant_root(void __user *arg)
+ {
+     int ret;
+@@ -123,6 +476,9 @@
+ 				pr_info("post-fs-data skipped (late load)\n");
+ 			} else {
+ 				pr_info("post-fs-data triggered\n");
++#ifdef CONFIG_KSU_SUSFS
++				susfs_on_post_fs_data();
++#endif
+ 				on_post_fs_data();
+ 			}
+ 		}
+diff -ruN legacy-all/kernel/supercall/supercall.c legacy-work/kernel/supercall/supercall.c
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -22,6 +22,10 @@
+ 
+ #include "sulog/event.h"
+ 
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs.h>
++#endif
++
+ uint32_t ksuver_override = 0;
+ 
+ #define KSU_DRIVER_PERMISSION_SU_SESSION (1UL << 0)
+@@ -120,12 +124,118 @@
+     kfree(tw);
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS
++/* Manager/ksud query SUSFS over the reboot supercall ABI, not prctl:
++ * syscall(SYS_reboot, 0xDEADBEEF, 0xFAFAFAFA, CMD_SUSFS_SHOW_*, &payload),
++ * payload is { char buf[N]; int err; } and err is pre-seeded to 126 by the
++ * caller, so only a handled command may write it. Root only, matching
++ * upstream; ksud reaches this from the Manager's root shell. The prctl
++ * handler in dispatch.c stays for the ksu_susfs module tool. */
++#define KSU_SUSFS_MAGIC 0xFAFAFAFAU
++
++struct ksu_susfs_show {
++	char buf[16];
++	int err;
++};
++
++struct ksu_susfs_features {
++	char buf[8192];
++	int err;
++};
++
++static void ksu_susfs_show_string(void __user *arg, const char *str)
++{
++	struct ksu_susfs_show info = { 0 };
++
++	strlcpy(info.buf, str, sizeof(info.buf));
++	info.err = 0;
++	if (copy_to_user(arg, &info, sizeof(info)))
++		pr_warn("susfs show copy_to_user failed\n");
++}
++
++static void ksu_susfs_show_features(void __user *arg)
++{
++	struct ksu_susfs_features *info;
++	size_t off = 0;
++
++	info = kzalloc(sizeof(*info), GFP_KERNEL);
++	if (!info)
++		return;
++#define KSU_SUSFS_FEATURE(name)                                                \
++	off += scnprintf(info->buf + off, sizeof(info->buf) - off, "%s\n", name)
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_SUS_PATH");
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_SUS_MOUNT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_SUS_KSTAT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_TRY_UMOUNT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT");
++#endif
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_SPOOF_UNAME");
++#endif
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_ENABLE_LOG");
++#endif
++#ifdef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS");
++#endif
++#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG");
++#endif
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	KSU_SUSFS_FEATURE("CONFIG_KSU_SUSFS_OPEN_REDIRECT");
++#endif
++#undef KSU_SUSFS_FEATURE
++	info->err = 0;
++	if (copy_to_user(arg, info, sizeof(*info)))
++		pr_warn("susfs show features copy_to_user failed\n");
++	kfree(info);
++}
++#endif /* CONFIG_KSU_SUSFS */
++
+ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
+ 			  void __user **arg)
+ {
+ 	if (magic1 != KSU_INSTALL_MAGIC1)
+ 		return 0;
+ 
++#ifdef CONFIG_KSU_SUSFS
++	if ((unsigned int)magic2 == KSU_SUSFS_MAGIC) {
++		if (current_uid().val != 0)
++			return 0;
++		switch (cmd) {
++		case CMD_SUSFS_SHOW_VERSION:
++			ksu_susfs_show_string((void __user *)*arg,
++					      SUSFS_VERSION);
++			break;
++		case CMD_SUSFS_SHOW_VARIANT:
++			ksu_susfs_show_string((void __user *)*arg,
++					      SUSFS_VARIANT);
++			break;
++		case CMD_SUSFS_SHOW_ENABLED_FEATURES:
++			ksu_susfs_show_features((void __user *)*arg);
++			break;
++		default:
++			break;
++		}
++		return 0;
++	}
++#endif
++
+ #ifdef CONFIG_KSU_DEBUG
+ 	pr_info("sys_reboot: intercepted call! magic: 0x%x id: %d\n", magic1,
+ 		magic2);

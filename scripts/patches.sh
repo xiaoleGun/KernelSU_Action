@@ -72,6 +72,13 @@ susfs_apply() {
 
 	# 2. Patch the kernel itself.
 	local kernel_patch="${kp}/50_add_susfs_in_${branch}.patch"
+	# Local override: sm8250 4.19 kernels need extra fixes on top of the
+	# upstream kernel-4.19 patch (see patches/susfs/).
+	local local_kernel_patch="$REPO_ROOT/patches/susfs/50_add_susfs_in_kernel-4.19-sm8250.patch"
+	if [ "$branch" = "kernel-4.19" ] && [ -f "$local_kernel_patch" ]; then
+		kernel_patch="$local_kernel_patch"
+		info "using local SUSFS kernel patch override: $kernel_patch"
+	fi
 	[ -f "$kernel_patch" ] || {
 		# Fall back to whatever 50_* patch the branch actually ships.
 		kernel_patch=$(find "$kp" -maxdepth 1 -name '50_add_susfs_in_*.patch' | head -n1)
@@ -89,6 +96,14 @@ susfs_apply() {
 	#    declares CONFIG_KSU_SUSFS itself; applying the patch on top conflicts.
 	local ksu_dir="${KERNEL_DIR}/${KSU_DIR:-KernelSU}"
 	local ksu_patch="${kp}/KernelSU/10_enable_susfs_for_ksu.patch"
+	# Local override: KernelSU-Next legacy branch uses the modular layout,
+	# which the upstream 10_enable patch (flat layout) does not apply to.
+	# Use the ported patch in patches/susfs/ for that variant and ref.
+	local local_ksu_patch="$REPO_ROOT/patches/susfs/10_enable_susfs_for_ksu-legacy.patch"
+	if [ "${KSU_VARIANT:-}" = "kernelsu-next" ] && [ "${KSU_REF_RESOLVED:-${KSU_REF:-}}" = "legacy" ] && [ -f "$local_ksu_patch" ]; then
+		ksu_patch="$local_ksu_patch"
+		info "using local SUSFS KernelSU patch override: $ksu_patch"
+	fi
 
 	if susfs_is_bundled; then
 		info "${KSU_NAME:-the selected variant} already bundles SUSFS at ref '${KSU_REF_RESOLVED:-}'; skipping 10_enable_susfs_for_ksu.patch"
