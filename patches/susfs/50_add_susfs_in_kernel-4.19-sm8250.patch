@@ -481,7 +481,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  	if (!mnt)
  		return ERR_PTR(-ENOMEM);
  
-@@ -1039,7 +1147,51 @@
+@@ -1039,7 +1147,52 @@
  	struct mount *mnt;
  	int err;
  
@@ -530,11 +530,12 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
 +	mnt = alloc_vfsmnt(old->mnt_devname, false, 0);
 +bypass_orig_flow:
 +#else
++	mnt = alloc_vfsmnt(old->mnt_devname);
 +#endif
  	if (!mnt)
  		return ERR_PTR(-ENOMEM);
  
-@@ -1091,6 +1243,22 @@
+@@ -1091,6 +1244,14 @@
  	mnt->mnt.mnt_root = dget(root);
  	mnt->mnt_mountpoint = mnt->mnt.mnt_root;
  	mnt->mnt_parent = mnt;
@@ -546,18 +547,10 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
 +	}
 +#endif
 +
-+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+	// If caller process is zygote, then it is a normal mount, so we just reorder the mnt_id
-+	if (susfs_is_current_zygote_domain()) {
-+		mnt->mnt.susfs_mnt_id_backup = mnt->mnt_id;
-+		mnt->mnt_id = current->susfs_last_fake_mnt_id++;
-+	}
-+#endif
-+
  	lock_mount_hash();
  	list_add_tail(&mnt->mnt_instance, &sb->s_mounts);
  	unlock_mount_hash();
-@@ -2305,6 +2473,27 @@
+@@ -2305,6 +2466,27 @@
  		umount_tree(mnt, UMOUNT_SYNC);
  		unlock_mount_hash();
  	}
@@ -585,7 +578,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  out2:
  	unlock_mount(mp);
  out:
-@@ -2978,6 +3167,15 @@
+@@ -2978,6 +3160,15 @@
  	else
  		retval = do_new_mount(&path, type_page, sb_flags, mnt_flags,
  				      dev_name, data_page);
@@ -601,7 +594,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  dput_out:
  	path_put(&path);
  	return retval;
-@@ -3055,6 +3253,10 @@
+@@ -3055,6 +3246,10 @@
  	struct mount *old;
  	struct mount *new;
  	int copy_flags;
@@ -612,7 +605,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  
  	BUG_ON(!ns);
  
-@@ -3074,6 +3276,15 @@
+@@ -3074,6 +3269,15 @@
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE | CL_UNPRIVILEGED;
@@ -628,7 +621,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -3110,6 +3321,29 @@
+@@ -3110,6 +3314,29 @@
  		while (p->mnt.mnt_root != q->mnt.mnt_root)
  			p = next_mnt(p, old);
  	}
@@ -658,7 +651,7 @@ diff -ruN orig-tree/fs/namespace.c tree/fs/namespace.c
  	namespace_unlock();
  
  	if (rootmnt)
-@@ -3652,3 +3886,37 @@
+@@ -3652,3 +3879,37 @@
  	.install	= mntns_install,
  	.owner		= mntns_owner,
  };
