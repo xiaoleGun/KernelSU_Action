@@ -280,29 +280,38 @@ kconf_set_many() {
 # --------------------------------------------------------------- patching ---
 
 # apply_patch FILE [STRIP] -- apply a patch, tolerating already-applied state.
-# Returns 0 when applied or already present, 1 when it genuinely does not fit.
+# Only a dry-run mismatch (1) is safe to retry with a different patch.
+# Return 2 on operational errors, including partial writes. Callers often use
+# if/||, which disables errexit throughout this function.
 apply_patch() {
-	local patch=$1 strip=${2:-1}
-	[ -f "$patch" ] || die "patch not found: ${patch}"
-	if patch -p"$strip" --dry-run --force --silent <"$patch" >/dev/null 2>&1; then
-		patch -p"$strip" --force --no-backup-if-mismatch <"$patch" >/dev/null
-		ok "applied $(basename "$patch")"
-		return 0
-	fi
-	if patch -p"$strip" -R --dry-run --force --silent <"$patch" >/dev/null 2>&1; then
-		warn "$(basename "$patch") is already applied, skipping"
-		return 0
-	fi
-	# Last resort: let patch do its fuzzy best, but only after proving that the
-	# entire patch applies.  Applying first and checking the exit code leaves
-	# successfully matched hunks in the tree when a later hunk rejects; callers
-	# then run their fallback against a half-patched (and often uncompilable)
-	# source file.
-	if patch -p"$strip" --dry-run --force --fuzz=3 --silent <"$patch" >/dev/null 2>&1; then
-		patch -p"$strip" --force --fuzz=3 --no-backup-if-mismatch <"$patch" >/dev/null
-		warn "$(basename "$patch") applied with fuzz; verify the result"
-		return 0
-	fi
+	local patch=$1 strip=${2:-1} fuzz
+	[ -f "$patch" ] && [ -r "$patch" ] || { warn "cannot read patch: $patch"; return 2; }
+
+	for fuzz in 2 3; do
+		if patch -p"$strip" --force --fuzz="$fuzz" --dry-run --silent <"$patch" >/dev/null 2>&1; then
+			patch -p"$strip" --force --fuzz="$fuzz" --no-backup-if-mismatch <"$patch" >/dev/null || {
+				warn "failed writing $patch; the source tree may be partially patched"
+				return 2
+			}
+			if [ "$fuzz" -eq 3 ]; then
+				warn "$(basename "$patch") applied with fuzz; verify the result"
+			else
+				ok "applied $(basename "$patch")"
+			fi
+			return 0
+		elif [ "$?" -ne 1 ]; then
+			warn "dry run failed for $patch"
+			return 2
+		fi
+
+		if patch -p"$strip" -R --force --fuzz="$fuzz" --dry-run --silent <"$patch" >/dev/null 2>&1; then
+			warn "$(basename "$patch") is already applied, skipping"
+			return 0
+		elif [ "$?" -ne 1 ]; then
+			warn "reverse dry run failed for $patch"
+			return 2
+		fi
+	done
 	warn "failed to apply $(basename "$patch")"
 	return 1
 }

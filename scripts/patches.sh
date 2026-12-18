@@ -16,6 +16,17 @@ WORKSPACE=${WORKSPACE:-$(cd "${KERNEL_DIR}/.." && pwd)}
 # with the working directory changed into the kernel tree.
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+# Optional patches may fall back only when the preflight rejected the diff.
+# A write error can leave a partially patched tree, so stop in the caller.
+try_kernel_patch() {
+	if ( cd "$KERNEL_DIR" || exit 2; apply_patch "$1" 1 ); then
+		return 0
+	elif [ "$?" -eq 1 ]; then
+		return 1
+	fi
+	die "error applying $1 in $KERNEL_DIR; refusing to continue"
+}
+
 # ====================================================================== SUSFS
 
 # susfs_branch_for KVER -- map a kernel version onto a susfs4ksu branch.
@@ -75,12 +86,10 @@ susfs_apply() {
 	# Local override: sm8250 4.19 kernels need extra fixes on top of the
 	# upstream kernel-4.19 patch (see patches/susfs/).
 	local local_kernel_patch="$REPO_ROOT/patches/susfs/50_add_susfs_in_kernel-4.19-sm8250.patch"
-	# Try it first on kernel-4.19; apply_patch dry-runs before applying, so
-	# a failed attempt leaves the tree untouched for the upstream fallback.
 	local applied=0
 	if [ "$branch" = "kernel-4.19" ] && [ -f "$local_kernel_patch" ]; then
 		info "trying local SUSFS kernel patch override: $local_kernel_patch"
-		if ( cd "$KERNEL_DIR" && apply_patch "$local_kernel_patch" 1 ); then
+		if try_kernel_patch "$local_kernel_patch"; then
 			applied=1
 		else
 			warn "local SUSFS kernel patch override did not apply; falling back to the upstream ${branch} patch"
@@ -94,7 +103,7 @@ susfs_apply() {
 		[ -n "$kernel_patch" ] && [ -f "$kernel_patch" ] \
 			|| die "no 50_add_susfs_in_*.patch found in ${kp}"
 
-		( cd "$KERNEL_DIR" && apply_patch "$kernel_patch" 1 ) \
+		try_kernel_patch "$kernel_patch" \
 			|| die "the SUSFS kernel patch did not apply cleanly.
        This usually means SUSFS_BRANCH does not match your kernel. Detected
        kernel ${kver}, used branch '${branch}'."
@@ -380,7 +389,7 @@ hide_stuff_apply() {
 	dir=$(sukisu_patch_dir)
 	patch="${dir}/69_hide_stuff.patch"
 	[ -f "$patch" ] || { warn "69_hide_stuff.patch not found in the patch repo; skipping"; endgroup; return 0; }
-	( cd "$KERNEL_DIR" && apply_patch "$patch" 1 ) || warn "hide_stuff did not apply cleanly; continuing"
+	try_kernel_patch "$patch" || warn "hide_stuff did not apply cleanly; continuing"
 	endgroup
 }
 
@@ -401,7 +410,7 @@ hooks_patch_apply() {
 			https://github.com/ReSukiSU/ReSukiSU_Patches.git "$dir" || true
 		local p="${dir}/scope-minimized/kernel-${kver}.patch"
 		if [ -f "$p" ]; then
-			if ( cd "$KERNEL_DIR" && apply_patch "$p" 1 ); then
+			if try_kernel_patch "$p"; then
 				patched=true
 			fi
 		else
@@ -415,7 +424,7 @@ hooks_patch_apply() {
 		dir=$(sukisu_patch_dir)
 		for p in "${dir}/${kver}/"*hook*.patch "${dir}/hooks/syscall_hooks.patch"; do
 			[ -f "$p" ] || continue
-			if ( cd "$KERNEL_DIR" && apply_patch "$p" 1 ); then
+			if try_kernel_patch "$p"; then
 				patched=true
 				break
 			fi

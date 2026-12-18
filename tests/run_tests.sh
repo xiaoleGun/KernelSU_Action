@@ -132,8 +132,51 @@ EOF
 +missing3
  missing4
 EOF
-	assert_fail "apply_patch partial reject" bash -c "cd '$pdir' && . '${REPO_ROOT}/scripts/lib.sh' && apply_patch '${pdir}/bad.patch' 1 >/dev/null 2>&1"
+	local rc=0 mode
+	( cd "$pdir" && apply_patch bad.patch ) >/dev/null 2>&1 || rc=$?
+	assert_eq "$rc" 1 "apply_patch partial reject"
 	assert_not_contains "${pdir}/bad.txt" "beta_changed" "apply_patch no half-apply"
+
+	# Only fuzz=3 can ignore the mismatched context next to the changed line.
+	printf 'alpha\nbeta\ngamma\nold\ndelta\nepsilon\nzeta\n' >"${pdir}/fuzzy.txt"
+	cat >"${pdir}/fuzzy.patch" <<'EOF'
+--- a/fuzzy.txt
++++ b/fuzzy.txt
+@@ -1,7 +1,7 @@
+ alpha
+ beta
+ drifted
+-old
++new
+ delta
+ epsilon
+ zeta
+EOF
+	for mode in first repeat; do
+		rc=0
+		( cd "$pdir" && apply_patch fuzzy.patch ) >/dev/null 2>&1 || rc=$?
+		assert_eq "$rc" 0 "apply_patch fuzz=3 $mode"
+	done
+	assert_contains "${pdir}/fuzzy.txt" '^new$' "apply_patch fuzz=3 content"
+
+	rc=0
+	( patch() { return 2; }; apply_patch "${pdir}/good.patch" ) >/dev/null 2>&1 || rc=$?
+	assert_eq "$rc" 2 "apply_patch dry-run error"
+
+	# A real write can fail after a successful dry run. The caller's ||
+	# disables errexit, so apply_patch must propagate the error explicitly.
+	for mode in normal fuzzy; do
+		rc=0
+		(
+			patch() {
+				[[ " $* " == *" --dry-run "* ]] || return 1
+				[[ " $* " != *" -R "* ]] || return 1
+				[[ "$mode" == normal || " $* " == *" --fuzz=3 "* ]]
+			}
+			apply_patch "${pdir}/good.patch"
+		) >/dev/null 2>&1 || rc=$?
+		assert_eq "$rc" 2 "apply_patch $mode write failure"
+	done
 
 	# export_env with LOCAL_ENV_FILE
 	local lenv="${TMP_ROOT}/local.env"
@@ -326,6 +369,49 @@ EOF
 }
 
 # ============================================================== patches.sh ===
+# Exercise susfs_apply against local fixtures without downloading a kernel.
+run_susfs_fixture() (
+	ref_exists() { return 0; }
+	git_clone_ref() { return 0; }
+	susfs_apply >"$WORKSPACE/susfs.log" 2>&1
+)
+
+test_susfs_patches() {
+	local WORKSPACE="$TMP_ROOT/susfs test"
+	local REPO_ROOT="$WORKSPACE/action" KERNEL_DIR="$WORKSPACE/kernel"
+	local kp="$WORKSPACE/susfs4ksu/kernel_patches"
+	local KSU_VARIANT=sukisu-nova KSU_DIR=KernelSU KSU_REF_RESOLVED=builtin
+	local KSU_SUSFS_BUNDLED_REFS=builtin SUSFS_BRANCH=auto
+	local override="$REPO_ROOT/patches/susfs/50_add_susfs_in_kernel-4.19-sm8250.patch"
+	local upstream="$kp/50_add_susfs_in_kernel-4.19.patch"
+	mkdir -p "$REPO_ROOT/patches/susfs" "$kp/fs" "$kp/include/linux" \
+		"$KERNEL_DIR/fs" "$KERNEL_DIR/include/linux"
+	printf 'VERSION = 4\nPATCHLEVEL = 19\n' >"$KERNEL_DIR/Makefile"
+	printf '#define SUSFS_VERSION "v1.5.5"\n' >"$kp/include/linux/susfs.h"
+	: >"$kp/fs/susfs.c"
+	printf '%s\n' '--- a/target' '+++ b/target' '@@ -1 +1 @@' '-sm8250' '+local' >"$override"
+	printf '%s\n' '--- a/target' '+++ b/target' '@@ -1 +1 @@' '-generic' '+upstream' >"$upstream"
+
+	printf 'sm8250\n' >"$KERNEL_DIR/target"
+	assert_ok "SUSFS local override" run_susfs_fixture
+	assert_contains "$KERNEL_DIR/target" '^local$' "SUSFS local result"
+	printf 'generic\n' >"$KERNEL_DIR/target"
+	assert_ok "SUSFS upstream fallback" run_susfs_fixture
+	assert_contains "$KERNEL_DIR/target" '^upstream$' "SUSFS upstream result"
+	printf 'unknown\n' >"$KERNEL_DIR/target"
+	assert_fail "SUSFS both patches rejected" run_susfs_fixture
+	assert_contains "$KERNEL_DIR/target" '^unknown$' "SUSFS no partial patch"
+
+	# Simulate a failed write even when the tests run as root.
+	local rc=0
+	(
+		apply_patch() { echo "$1" >>"$WORKSPACE/attempts"; return 2; }
+		run_susfs_fixture
+	) || rc=$?
+	assert_eq "$rc" 1 "SUSFS aborts on write error"
+	assert_eq "$(cat "$WORKSPACE/attempts")" "$override" "SUSFS no retry after write error"
+}
+
 test_patches() {
 	info "Testing scripts/patches.sh & build config verification"
 
@@ -343,6 +429,7 @@ test_patches() {
 
 	assert_eq "$(susfs_branch_for 4.19)" "kernel-4.19" "susfs_branch_for 4.19"
 	assert_eq "$(susfs_branch_for 6.6)" "gki-android15-6.6" "susfs_branch_for 6.6"
+	test_susfs_patches
 
 	# Verify susfs_is_bundled falls back to Kconfig even when KSU_SUSFS_BUNDLED_REFS="-"
 	printf 'config KSU_SUSFS\n\tbool "SUSFS"\n' >"${kdir}/KernelSU/kernel/Kconfig"
