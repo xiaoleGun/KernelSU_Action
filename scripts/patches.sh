@@ -75,21 +75,30 @@ susfs_apply() {
 	# Local override: sm8250 4.19 kernels need extra fixes on top of the
 	# upstream kernel-4.19 patch (see patches/susfs/).
 	local local_kernel_patch="$REPO_ROOT/patches/susfs/50_add_susfs_in_kernel-4.19-sm8250.patch"
+	# Try it first on kernel-4.19; apply_patch dry-runs before applying, so
+	# a failed attempt leaves the tree untouched for the upstream fallback.
+	local applied=0
 	if [ "$branch" = "kernel-4.19" ] && [ -f "$local_kernel_patch" ]; then
-		kernel_patch="$local_kernel_patch"
-		info "using local SUSFS kernel patch override: $kernel_patch"
+		info "trying local SUSFS kernel patch override: $local_kernel_patch"
+		if ( cd "$KERNEL_DIR" && apply_patch "$local_kernel_patch" 1 ); then
+			applied=1
+		else
+			warn "local SUSFS kernel patch override did not apply; falling back to the upstream ${branch} patch"
+		fi
 	fi
-	[ -f "$kernel_patch" ] || {
-		# Fall back to whatever 50_* patch the branch actually ships.
-		kernel_patch=$(find "$kp" -maxdepth 1 -name '50_add_susfs_in_*.patch' | head -n1)
-	}
-	[ -n "$kernel_patch" ] && [ -f "$kernel_patch" ] \
-		|| die "no 50_add_susfs_in_*.patch found in ${kp}"
+	if [ "$applied" -eq 0 ]; then
+		[ -f "$kernel_patch" ] || {
+			# Fall back to whatever 50_* patch the branch actually ships.
+			kernel_patch=$(find "$kp" -maxdepth 1 -name '50_add_susfs_in_*.patch' | head -n1)
+		}
+		[ -n "$kernel_patch" ] && [ -f "$kernel_patch" ] \
+			|| die "no 50_add_susfs_in_*.patch found in ${kp}"
 
-	( cd "$KERNEL_DIR" && apply_patch "$kernel_patch" 1 ) \
-		|| die "the SUSFS kernel patch did not apply cleanly.
+		( cd "$KERNEL_DIR" && apply_patch "$kernel_patch" 1 ) \
+			|| die "the SUSFS kernel patch did not apply cleanly.
        This usually means SUSFS_BRANCH does not match your kernel. Detected
        kernel ${kver}, used branch '${branch}'."
+	fi
 
 	# 3. Patch the KernelSU side -- but only when the variant does not already
 	#    ship SUSFS support. SukiSU-Nova's 'builtin' branch, for instance,
