@@ -65,7 +65,10 @@ prepare_defconfig() {
 			CONFIG_LTO_CLANG_THIN=n CONFIG_THINLTO=n CONFIG_LTO_NONE=y
 	fi
 
-	is_true "${DISABLE_CC_WERROR:-false}" && kconf_disable "$DEFCONFIG_PATH" CONFIG_CC_WERROR
+	if is_true "${DISABLE_CC_WERROR:-false}"; then
+		kconf_set_many "$DEFCONFIG_PATH" \
+			CONFIG_CC_WERROR=n CONFIG_WERROR=n
+	fi
 
 	# Free-form extras: one CONFIG_x=y per line, or space separated.
 	if [ -n "${EXTRA_DEFCONFIG:-}" ]; then
@@ -102,6 +105,7 @@ make_args() {
 	[ -n "${EXTRA_CMDS:-}"  ] && printf ' %s' "$EXTRA_CMDS"
 	[ -n "${GCC_64:-}"      ] && printf ' %s' "$GCC_64"
 	[ -n "${GCC_32:-}"      ] && printf ' %s' "$GCC_32"
+	is_true "${DISABLE_CC_WERROR:-false}" && printf ' KCFLAGS=-Wno-error'
 	if is_true "${USE_LLVM:-false}"; then
 		printf ' LLVM=1 LLVM_IAS=1'
 		[ -n "${GCC_64:-}" ] || printf ' CROSS_COMPILE=aarch64-linux-gnu-'
